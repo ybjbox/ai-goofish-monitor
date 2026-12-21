@@ -21,6 +21,29 @@ DEFAULT_CRITERIA = (
 )
 
 
+def _append_task_log(task_name: str, line: str, db_path: str | None = None) -> None:
+    """把重分析进度追加到任务的运行日志文件（前端「运行日志」读的就是它）。"""
+    try:
+        from datetime import datetime
+
+        from src.utils import resolve_task_log_path
+
+        store.ensure_schema(db_path)
+        with sqlite_connection(db_path) as conn:
+            row = conn.execute(
+                "SELECT id FROM tasks WHERE task_name = ? LIMIT 1", (task_name,)
+            ).fetchone()
+        if row is None:
+            return
+        path = resolve_task_log_path(int(row["id"]), task_name)
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"[{stamp}] {line}\n")
+    except Exception:
+        pass
+
+
 def failed_count(filename: str, db_path: str | None = None) -> int:
     store.ensure_schema(db_path)
     with sqlite_connection(db_path) as conn:
@@ -114,6 +137,8 @@ async def reanalyze_failed(filename: str, limit: int = 20,
     notified = 0
     total = len(selected)
     print(f"[重新分析] {filename}: 共 {total} 条失败记录待重分析", flush=True)
+    for task_name in {e["task_name"] for e in selected}:
+        _append_task_log(task_name, f"[重新分析] 共 {total} 条失败记录待重分析", db_path)
     for index, entry in enumerate(selected, start=1):
         record = entry["record"]
         item = record.get("商品信息", {}) or {}
@@ -151,6 +176,8 @@ async def reanalyze_failed(filename: str, limit: int = 20,
         title = str(item.get("商品标题", ""))[:40]
         if store.derive_analysis_status(analysis) == "success":
             print(f"[重新分析] ({index}/{total}) 成功: {title}", flush=True)
+            _append_task_log(entry["task_name"],
+                             f"[重新分析] ({index}/{total}) 成功: {title}", db_path)
             succeeded += 1
             if analysis.get("is_recommended"):
                 try:
@@ -162,8 +189,15 @@ async def reanalyze_failed(filename: str, limit: int = 20,
             still_failed += 1
             print(f"[重新分析] ({index}/{total}) 仍失败: {title} - {analysis.get('reason', '')}",
                   flush=True)
+            _append_task_log(entry["task_name"],
+                             f"[重新分析] ({index}/{total}) 仍失败: {title} - "
+                             f"{analysis.get('reason', '')}", db_path)
     print(f"[重新分析] {filename} 完成: 成功 {succeeded}, 仍失败 {still_failed}, "
           f"补发通知 {notified}", flush=True)
+    for task_name in {e["task_name"] for e in selected}:
+        _append_task_log(task_name,
+                         f"[重新分析] 完成: 成功 {succeeded}, 仍失败 {still_failed}, "
+                         f"补发通知 {notified}", db_path)
     return {
         "filename": filename,
         "selected": len(selected),
