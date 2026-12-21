@@ -112,7 +112,9 @@ async def reanalyze_failed(filename: str, limit: int = 20,
     succeeded = 0
     still_failed = 0
     notified = 0
-    for entry in selected:
+    total = len(selected)
+    print(f"[重新分析] {filename}: 共 {total} 条失败记录待重分析", flush=True)
+    for index, entry in enumerate(selected, start=1):
         record = entry["record"]
         item = record.get("商品信息", {}) or {}
         prompt_text = resolve_prompt(entry["task_name"], db_path)
@@ -146,7 +148,9 @@ async def reanalyze_failed(filename: str, limit: int = 20,
                 except OSError:
                     pass
         _update_record(entry["row_id"], record, analysis, db_path)
+        title = str(item.get("商品标题", ""))[:40]
         if store.derive_analysis_status(analysis) == "success":
+            print(f"[重新分析] ({index}/{total}) 成功: {title}", flush=True)
             succeeded += 1
             if analysis.get("is_recommended"):
                 try:
@@ -156,6 +160,10 @@ async def reanalyze_failed(filename: str, limit: int = 20,
                     pass
         else:
             still_failed += 1
+            print(f"[重新分析] ({index}/{total}) 仍失败: {title} - {analysis.get('reason', '')}",
+                  flush=True)
+    print(f"[重新分析] {filename} 完成: 成功 {succeeded}, 仍失败 {still_failed}, "
+          f"补发通知 {notified}", flush=True)
     return {
         "filename": filename,
         "selected": len(selected),
