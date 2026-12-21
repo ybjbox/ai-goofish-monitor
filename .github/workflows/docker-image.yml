@@ -2,6 +2,8 @@ name: Docker Image CI on merge to master
 
 on:
   workflow_dispatch:
+  push:
+    branches: ["master"]
   pull_request:
     types: [closed]
     branches: ["master"]
@@ -14,6 +16,7 @@ jobs:
   build-base:
     if: |
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
     runs-on: ubuntu-latest
     permissions:
