@@ -5,6 +5,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import {
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
 import { toast } from '@/components/ui/toast'
 import {
   applyPreset, createAiModel, createPreset, deleteAiModel, deletePreset,
@@ -147,25 +150,43 @@ async function moveModel(index: number, delta: number) {
             恢复内置默认
           </Button>
         </div>
-        <div class="flex flex-wrap gap-2 text-sm">
-          <span v-for="p in presets" :key="p.id" class="rounded border px-2 py-1">
-            {{ p.name }}
-            <button class="ml-1 text-blue-600" @click="editPreset(p)">编辑</button>
-            <button v-if="!p.is_builtin" class="ml-1 text-red-600"
+        <div v-for="p in presets" :key="p.id"
+          class="flex flex-wrap items-center gap-2 rounded border px-3 py-2 text-sm">
+          <span class="font-medium">{{ p.name }}{{ p.is_builtin ? '（内置）' : '' }}</span>
+          <span class="text-gray-500">
+            RPM {{ p.rpm || '不限' }} · TPM {{ p.tpm || '不限' }} · 并发 {{ p.concurrency }}
+            · 图片 {{ p.max_images }} · 日上限 {{ p.daily_limit || '不限' }}
+          </span>
+          <span class="ml-auto flex gap-2">
+            <button class="text-blue-600" :disabled="busy"
+              @click="run(async () => { await applyPreset(p.id) }, '预设已应用')">应用</button>
+            <button class="text-blue-600" @click="editPreset(p)">编辑</button>
+            <button v-if="!p.is_builtin" class="text-red-600"
               @click="run(async () => { await deletePreset(p.id) }, '预设已删除')">删除</button>
           </span>
         </div>
-        <div v-if="editingPreset" class="grid gap-3 rounded border p-3 md:grid-cols-3">
-          <div class="grid gap-1"><Label>预设名称</Label><Input v-model="editingPreset.name" /></div>
-          <div v-for="f in rateFields" :key="f.key" class="grid gap-1">
-            <Label>{{ f.label }}</Label>
-            <Input v-model.number="(editingPreset as any)[f.key]" type="number" />
-          </div>
-          <div class="flex gap-2">
-            <Button :disabled="busy" @click="savePreset">保存预设</Button>
-            <Button variant="outline" @click="editingPreset = null">取消</Button>
-          </div>
-        </div>
+
+        <Dialog :open="!!editingPreset"
+          @update:open="(open: boolean) => { if (!open) editingPreset = null }">
+          <DialogContent v-if="editingPreset" class="sm:max-w-[560px] max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{{ editingPreset.id > 0 ? '编辑预设' : '新增预设' }}</DialogTitle>
+            </DialogHeader>
+            <div class="grid gap-3 md:grid-cols-2">
+              <div class="grid gap-1 md:col-span-2">
+                <Label>预设名称</Label><Input v-model="editingPreset.name" />
+              </div>
+              <div v-for="f in rateFields" :key="f.key" class="grid gap-1">
+                <Label>{{ f.label }}</Label>
+                <Input v-model.number="(editingPreset as any)[f.key]" type="number" />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" @click="editingPreset = null">取消</Button>
+              <Button :disabled="busy" @click="savePreset">保存预设</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </section>
 
       <section class="space-y-3">
