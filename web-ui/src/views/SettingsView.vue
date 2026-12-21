@@ -15,6 +15,7 @@ import { toast } from '@/components/ui/toast'
 import { getPromptContent, listPrompts, updatePrompt } from '@/api/prompts'
 import NotificationSettingsPanel from '@/components/settings/NotificationSettingsPanel.vue'
 import RotationSettingsPanel from '@/components/settings/RotationSettingsPanel.vue'
+import AiRateSettingsPanel from '@/components/settings/AiRateSettingsPanel.vue'
 const { t } = useI18n()
 
 const {
@@ -235,6 +236,7 @@ watch(selectedPrompt, async (value) => {
             <Button @click="handleSaveAi" :disabled="isSaving">{{ t('settings.ai.save') }}</Button>
           </CardFooter>
         </Card>
+        <AiRateSettingsPanel />
       </TabsContent>
 
       <!-- Rotation Tab -->

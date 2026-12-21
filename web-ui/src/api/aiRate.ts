@@ -1,0 +1,75 @@
+import { http } from '@/lib/http'
+
+export interface RatePreset {
+  id: number
+  name: string
+  rpm: number
+  tpm: number
+  concurrency: number
+  max_images: number
+  retry_base_delay: number
+  daily_limit: number
+  is_builtin: boolean
+}
+
+export interface RateSettings {
+  rpm: number
+  tpm: number
+  concurrency: number
+  max_images: number
+  retry_base_delay: number
+  daily_limit: number
+  queue_timeout_seconds: number
+  active_preset_id: number | null
+  today_count?: number
+}
+
+export interface AiModel {
+  id: number
+  name: string
+  base_url: string
+  model: string
+  preset_id: number | null
+  priority: number
+  enabled: boolean
+  cooldown_until: number
+  api_key_set: boolean
+  today_count?: number
+}
+
+const json = (method: string, body?: unknown) => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: body === undefined ? undefined : JSON.stringify(body),
+})
+
+export const getRateSettings = (): Promise<RateSettings> => http('/api/ai-rate/settings')
+export const updateRateSettings = (data: Partial<RateSettings>) =>
+  http('/api/ai-rate/settings', json('PUT', data))
+export const listPresets = async (): Promise<RatePreset[]> =>
+  (await http('/api/ai-rate/presets')).presets
+export const createPreset = (data: Omit<RatePreset, 'id' | 'is_builtin'>) =>
+  http('/api/ai-rate/presets', json('POST', data))
+export const updatePreset = (id: number, data: Omit<RatePreset, 'id' | 'is_builtin'>) =>
+  http(`/api/ai-rate/presets/${id}`, json('PUT', data))
+export const deletePreset = (id: number) => http(`/api/ai-rate/presets/${id}`, json('DELETE'))
+export const resetBuiltinPresets = async (): Promise<RatePreset[]> =>
+  (await http('/api/ai-rate/presets/reset-builtins', json('POST'))).presets
+export const applyPreset = (id: number) => http(`/api/ai-rate/apply/${id}`, json('POST'))
+
+export const listAiModels = async (): Promise<AiModel[]> =>
+  (await http('/api/ai-rate/models')).models
+export const createAiModel = (data: Record<string, unknown>) =>
+  http('/api/ai-rate/models', json('POST', data))
+export const updateAiModel = (id: number, data: Record<string, unknown>) =>
+  http(`/api/ai-rate/models/${id}`, json('PUT', data))
+export const deleteAiModel = (id: number) => http(`/api/ai-rate/models/${id}`, json('DELETE'))
+export const reorderAiModels = (orderedIds: number[]) =>
+  http('/api/ai-rate/models/reorder', json('POST', { ordered_ids: orderedIds }))
+export const fetchProviderModels = async (baseUrl: string, apiKey: string): Promise<string[]> =>
+  (await http('/api/ai-rate/fetch-models', json('POST', { base_url: baseUrl, api_key: apiKey }))).models
+
+export const getFailedCount = async (filename: string): Promise<number> =>
+  (await http(`/api/results/${filename}/failed-count`)).failed_count
+export const reanalyzeFailed = (filename: string, limit = 20) =>
+  http(`/api/results/${filename}/reanalyze?limit=${limit}`, json('POST'))

@@ -12,6 +12,7 @@ from src.infrastructure.persistence.sqlite_bootstrap import bootstrap_sqlite_sto
 from src.infrastructure.persistence.sqlite_connection import sqlite_connection
 from src.infrastructure.persistence.storage_names import build_result_filename
 from src.services.price_history_service import parse_price_value
+from src.services.ai_rate_store import derive_analysis_status, ensure_schema
 from src.services.result_blacklist_service import (
     match_blacklist_keywords,
     normalize_blacklist_keywords,
@@ -153,6 +154,7 @@ async def save_result_record(record: dict, keyword: str) -> bool:
 
 def _save_result_record_sync(record: dict, keyword: str) -> bool:
     bootstrap_sqlite_storage()
+    ensure_schema()
     item = record.get("商品信息", {}) or {}
     analysis = record.get("ai_analysis", {}) or {}
     link = str(item.get("商品链接") or "")
@@ -169,8 +171,9 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
             INSERT OR IGNORE INTO result_items (
                 result_filename, keyword, task_name, crawl_time, publish_time, price,
                 price_display, item_id, title, link, link_unique_key, seller_nickname,
-                is_recommended, analysis_source, keyword_hit_count, raw_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                is_recommended, analysis_source, keyword_hit_count, raw_json,
+                analysis_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 build_result_filename(keyword),
@@ -189,6 +192,7 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
                 analysis.get("analysis_source"),
                 keyword_hit_count,
                 json.dumps(record, ensure_ascii=False),
+                derive_analysis_status(analysis),
             ),
         )
         conn.commit()

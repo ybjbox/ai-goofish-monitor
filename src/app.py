@@ -17,6 +17,8 @@ from src.api.routes import (
     login_state,
     websocket,
     accounts,
+    ai_rate,
+    reanalyze,
 )
 from src.api.dependencies import (
     set_process_service,
@@ -108,6 +110,8 @@ app.include_router(dashboard.router)
 app.include_router(logs.router)
 app.include_router(settings.router)
 app.include_router(prompts.router)
+app.include_router(ai_rate.router)
+app.include_router(reanalyze.router)
 app.include_router(results.router)
 app.include_router(login_state.router)
 app.include_router(websocket.router)

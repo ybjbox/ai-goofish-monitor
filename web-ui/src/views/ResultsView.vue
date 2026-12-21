@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useResults } from '@/composables/useResults'
 import ResultsFilterBar from '@/components/results/ResultsFilterBar.vue'
@@ -16,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { getFailedCount, reanalyzeFailed } from '@/api/aiRate'
 
 const { t } = useI18n()
 
@@ -37,6 +38,30 @@ const {
   fileOptions,
   isFileOptionsReady,
 } = useResults()
+
+const failedCount = ref(0)
+const isReanalyzing = ref(false)
+
+watch(selectedFile, async (file) => {
+  failedCount.value = file ? await getFailedCount(file).catch(() => 0) : 0
+}, { immediate: true })
+
+async function handleReanalyze() {
+  if (!selectedFile.value) return
+  isReanalyzing.value = true
+  try {
+    const result: any = await reanalyzeFailed(selectedFile.value, 20)
+    toast({
+      title: `重新分析完成：成功 ${result.succeeded}，仍失败 ${result.still_failed}，剩余失败 ${result.remaining_failed}`,
+    })
+    failedCount.value = result.remaining_failed
+    await refreshResults()
+  } catch (e) {
+    toast({ title: '重新分析失败', description: (e as Error).message, variant: 'destructive' })
+  } finally {
+    isReanalyzing.value = false
+  }
+}
 
 const isDeleteDialogOpen = ref(false)
 const isBlacklistDialogOpen = ref(false)
@@ -154,6 +179,13 @@ async function handleSaveBlacklistRules() {
       @export="handleExportResults"
       @delete="openDeleteDialog"
     />
+
+    <div v-if="selectedFile && failedCount > 0" class="mb-4 flex items-center gap-3">
+      <span class="text-sm text-amber-700">有 {{ failedCount }} 条商品 AI 分析失败</span>
+      <Button variant="outline" :disabled="isReanalyzing" @click="handleReanalyze">
+        {{ isReanalyzing ? '重新分析中…' : `重新分析失败项 (${failedCount})` }}
+      </Button>
+    </div>
 
     <ResultsInsightsPanel :insights="insights" :selected-task-label="selectedTaskLabel" />
 
