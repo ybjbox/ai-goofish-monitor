@@ -46,6 +46,53 @@ const busy = ref(false)
 const testingModelId = ref<number | 'draft' | null>(null)
 const isEnvExpanded = ref(false)
 const envExpandTouched = ref(false)
+const confirmDeleteModelId = ref<number | null>(null)
+const confirmDeletePresetId = ref<number | null>(null)
+let deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null
+
+function armDeleteConfirm(target: 'model' | 'preset', id: number) {
+  if (deleteConfirmTimer) clearTimeout(deleteConfirmTimer)
+  if (target === 'model') {
+    confirmDeleteModelId.value = id
+    confirmDeletePresetId.value = null
+  } else {
+    confirmDeletePresetId.value = id
+    confirmDeleteModelId.value = null
+  }
+  deleteConfirmTimer = setTimeout(() => {
+    confirmDeleteModelId.value = null
+    confirmDeletePresetId.value = null
+  }, 4000)
+}
+
+function clearDeleteConfirm() {
+  if (deleteConfirmTimer) clearTimeout(deleteConfirmTimer)
+  confirmDeleteModelId.value = null
+  confirmDeletePresetId.value = null
+}
+
+async function handleToggleFallback(enabled: boolean) {
+  await run(
+    async () => {
+      await updateRateSettings({ fallback_to_env: Boolean(enabled) })
+    },
+    enabled ? '已开启默认模型兜底' : '已关闭默认模型兜底',
+  )
+}
+
+async function handleConfirmDeleteModel(id: number) {
+  clearDeleteConfirm()
+  await run(async () => {
+    await deleteAiModel(id)
+  }, '模型已删除')
+}
+
+async function handleConfirmDeletePreset(preset: RatePreset) {
+  clearDeleteConfirm()
+  await run(async () => {
+    await deletePreset(preset.id)
+  }, `已删除预设：${preset.name}`)
+}
 
 const rateFields = [
   { key: 'rpm', label: 'RPM（每分钟请求，0=不限）' },
@@ -322,36 +369,37 @@ async function moveModel(index: number, delta: number) {
               >
                 冷却中
               </span>
-              <span
-                v-if="!model.enabled"
-                class="rounded bg-gray-200 px-1.5 py-0.5 text-xs text-gray-600"
-              >
-                已停用
-              </span>
             </div>
 
-            <div class="flex items-center gap-2.5 text-xs">
-              <Switch
-                :model-value="Boolean(model.enabled)"
-                :title="model.enabled ? '已启用（点击停用）' : '已停用（点击启用）'"
-                @update:model-value="(v: boolean) => run(async () => { await updateAiModel(model.id, { enabled: Boolean(v) }) }, v ? '已启用模型' : '已停用模型')"
-              />
-              <button
-                class="text-gray-600 hover:text-gray-900 disabled:opacity-30"
-                :disabled="busy || index === 0"
-                title="上移优先级"
-                @click="moveModel(index, -1)"
-              >
-                ↑
-              </button>
-              <button
-                class="text-gray-600 hover:text-gray-900 disabled:opacity-30"
-                :disabled="busy || index === models.length - 1"
-                title="下移优先级"
-                @click="moveModel(index, 1)"
-              >
-                ↓
-              </button>
+            <div class="flex items-center gap-3 text-xs">
+              <div class="flex items-center gap-1.5">
+                <Switch
+                  :model-value="Boolean(model.enabled)"
+                  :title="model.enabled ? '已启用（点击停用）' : '已停用（点击启用）'"
+                  @update:model-value="(v: boolean) => run(async () => { await updateAiModel(model.id, { enabled: Boolean(v) }) }, v ? '已启用模型' : '已停用模型')"
+                />
+                <span :class="model.enabled ? 'text-emerald-700' : 'text-gray-400'">
+                  {{ model.enabled ? '启用' : '停用' }}
+                </span>
+              </div>
+              <template v-if="models.length > 1">
+                <button
+                  class="text-gray-600 hover:text-gray-900 disabled:opacity-30"
+                  :disabled="busy || index === 0"
+                  title="上移优先级"
+                  @click="moveModel(index, -1)"
+                >
+                  ↑
+                </button>
+                <button
+                  class="text-gray-600 hover:text-gray-900 disabled:opacity-30"
+                  :disabled="busy || index === models.length - 1"
+                  title="下移优先级"
+                  @click="moveModel(index, 1)"
+                >
+                  ↓
+                </button>
+              </template>
               <button
                 class="text-emerald-600 hover:underline disabled:opacity-40"
                 :disabled="testingModelId !== null"
@@ -360,10 +408,23 @@ async function moveModel(index: number, delta: number) {
                 {{ testingModelId === model.id ? '测试中…' : '测试' }}
               </button>
               <button class="text-blue-600 hover:underline" @click="editModel(model)">编辑</button>
+              <template v-if="confirmDeleteModelId === model.id">
+                <button
+                  class="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-700"
+                  :disabled="busy"
+                  @click="handleConfirmDeleteModel(model.id)"
+                >
+                  确认删除?
+                </button>
+                <button class="text-gray-500 hover:underline" @click="clearDeleteConfirm">
+                  取消
+                </button>
+              </template>
               <button
+                v-else
                 class="text-red-600 hover:underline"
                 :disabled="busy"
-                @click="run(async () => { await deleteAiModel(model.id) }, '模型已删除')"
+                @click="armDeleteConfirm('model', model.id)"
               >
                 删除
               </button>
@@ -373,10 +434,12 @@ async function moveModel(index: number, delta: number) {
 
         <!-- 一体化折叠区：默认模型与全局代理（.env） -->
         <div class="rounded-lg border bg-slate-50/60">
-          <button
-            type="button"
-            class="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-slate-100/70"
+          <div
+            role="button"
+            tabindex="0"
+            class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm hover:bg-slate-100/70 cursor-pointer"
             @click="toggleEnvExpanded"
+            @keydown.enter.prevent="toggleEnvExpanded"
           >
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-medium text-gray-800">默认模型与代理设置（.env）</span>
@@ -392,8 +455,23 @@ async function moveModel(index: number, delta: number) {
                 {{ settings?.fallback_to_env ? '兜底生效' : '未启用（多模型优先）' }}
               </span>
             </div>
-            <span class="shrink-0 text-xs text-blue-600">{{ isEnvExpanded ? '收起' : '展开编辑' }}</span>
-          </button>
+            <div class="flex items-center gap-3">
+              <div
+                v-if="isMultiModelActive && settings"
+                class="flex items-center gap-1.5 text-xs text-gray-600"
+                title="开启后，当上方多模型全部限流或冷却时，自动回退调用默认模型"
+                @click.stop
+              >
+                <span>兜底回退</span>
+                <Switch
+                  :model-value="Boolean(settings.fallback_to_env)"
+                  :disabled="busy"
+                  @update:model-value="(v: boolean) => handleToggleFallback(Boolean(v))"
+                />
+              </div>
+              <span class="shrink-0 text-xs text-blue-600">{{ isEnvExpanded ? '收起' : '展开编辑' }}</span>
+            </div>
+          </div>
 
           <div v-if="isEnvExpanded" class="border-t bg-white px-4 py-4">
             <div v-if="isReady" class="space-y-4">
@@ -462,14 +540,14 @@ async function moveModel(index: number, delta: number) {
         <div class="space-y-1">
           <CardTitle>全局限速参数</CardTitle>
           <CardDescription>
-            所有监控任务共享限额；模型未单独绑定预设时使用这里生效的全局参数。
+            所有监控任务共享限额；已单独绑定预设的模型按各自预设限速，全局并发始终对所有模型共同生效。
           </CardDescription>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
           <select
             v-model="selectedPresetId"
-            class="h-9 max-w-[280px] rounded-md border bg-white px-2.5 text-sm"
+            class="h-8 max-w-[260px] rounded-md border border-input bg-background px-2.5 text-xs shadow-xs focus:outline-none focus:ring-1 focus:ring-ring"
           >
             <option value="">快速套用平台预设…</option>
             <option v-for="p in presets" :key="p.id" :value="String(p.id)">
@@ -485,7 +563,7 @@ async function moveModel(index: number, delta: number) {
         </div>
       </CardHeader>
 
-      <CardContent v-if="settings" class="space-y-4">
+      <CardContent v-if="settings">
         <div class="grid gap-3 md:grid-cols-3">
           <div v-for="f in rateFields" :key="f.key" class="grid gap-1">
             <Label class="text-xs text-gray-600">{{ f.label }}</Label>
@@ -495,20 +573,10 @@ async function moveModel(index: number, delta: number) {
             <Label class="text-xs text-gray-600">排队超时（秒）</Label>
             <Input v-model.number="settings.queue_timeout_seconds" type="number" />
           </div>
-          <div class="flex items-center justify-between rounded-md border px-3 py-2 md:col-span-2">
-            <div>
-              <Label class="block text-sm">多模型全不可用时回退到默认模型（.env）</Label>
-              <span class="text-xs text-gray-500">
-                关闭时仅调用上方已启用的多模型；开启后全部限流或冷却时兜底调用默认模型
-              </span>
-            </div>
-            <Switch
-              :model-value="Boolean(settings.fallback_to_env)"
-              @update:model-value="(v: boolean) => { if (settings) settings.fallback_to_env = Boolean(v) }"
-            />
+          <div class="flex items-end md:col-span-2">
+            <Button size="sm" :disabled="busy" @click="saveSettings">保存限速参数</Button>
           </div>
         </div>
-        <Button size="sm" :disabled="busy" @click="saveSettings">保存限速参数</Button>
       </CardContent>
       <CardContent v-else class="py-6 text-sm text-gray-500">加载中…</CardContent>
     </Card>
@@ -630,10 +698,23 @@ async function moveModel(index: number, delta: number) {
                 应用
               </button>
               <button class="text-blue-600 hover:underline" @click="editPreset(p)">编辑</button>
+              <template v-if="confirmDeletePresetId === p.id">
+                <button
+                  class="rounded bg-red-600 px-2 py-0.5 font-medium text-white hover:bg-red-700"
+                  :disabled="busy"
+                  @click="handleConfirmDeletePreset(p)"
+                >
+                  确认删除?
+                </button>
+                <button class="text-gray-500 hover:underline" @click="clearDeleteConfirm">
+                  取消
+                </button>
+              </template>
               <button
+                v-else
                 class="text-red-600 hover:underline"
                 :disabled="busy"
-                @click="run(async () => { await deletePreset(p.id) }, `已删除预设：${p.name}`)"
+                @click="armDeleteConfirm('preset', p.id)"
               >
                 删除
               </button>
