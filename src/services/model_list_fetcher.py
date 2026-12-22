@@ -7,9 +7,12 @@ SSRF 基本防护：仅 http/https；拒绝云元数据地址与链路本地段�
 from __future__ import annotations
 
 import ipaddress
+import os
 from urllib.parse import urlparse
 
 import httpx
+
+from src.services.ai_rate_executor import resolve_proxy_for_url
 
 BLOCKED_HOSTS = {
     "169.254.169.254",          # 云元数据
@@ -82,8 +85,12 @@ async def fetch_model_list(base_url: str, api_key: str = "") -> list[str]:
     headers = {"Accept": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    proxy_url = resolve_proxy_for_url(base)
+    client_kwargs = {"timeout": FETCH_TIMEOUT_SECONDS}
+    if proxy_url:
+        client_kwargs["proxy"] = proxy_url
     try:
-        async with httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(**client_kwargs) as client:
             response = await client.get(f"{base}/models", headers=headers)
     except httpx.TimeoutException:
         raise ModelListFetchError(

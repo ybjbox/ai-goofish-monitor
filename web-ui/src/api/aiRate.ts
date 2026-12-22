@@ -21,7 +21,17 @@ export interface RateSettings {
   daily_limit: number
   queue_timeout_seconds: number
   active_preset_id: number | null
+  fallback_to_env?: boolean
   today_count?: number
+}
+
+export interface ReanalyzeResult {
+  filename: string
+  selected: number
+  succeeded: number
+  still_failed: number
+  notified: number
+  remaining_failed: number
 }
 
 export interface AiModel {
@@ -71,5 +81,5 @@ export const fetchProviderModels = async (baseUrl: string, apiKey: string): Prom
 
 export const getFailedCount = async (filename: string): Promise<number> =>
   (await http(`/api/results/${filename}/failed-count`)).failed_count
-export const reanalyzeFailed = (filename: string, limit = 20) =>
+export const reanalyzeFailed = (filename: string, limit = 20): Promise<ReanalyzeResult> =>
   http(`/api/results/${filename}/reanalyze?limit=${limit}`, json('POST'))

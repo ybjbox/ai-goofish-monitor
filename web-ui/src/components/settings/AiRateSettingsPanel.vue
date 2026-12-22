@@ -200,6 +200,16 @@ async function moveModel(index: number, delta: number) {
             <Label>排队超时（秒）</Label>
             <Input v-model.number="settings.queue_timeout_seconds" type="number" />
           </div>
+          <div class="flex items-center justify-between rounded border px-3 py-2 md:col-span-2">
+            <div>
+              <Label class="block">多模型全不可用时回退到 .env 默认模型</Label>
+              <span class="text-xs text-gray-500">关闭时仅使用下方已启用的多模型；开启后全部限流或冷却时兜底调用 .env 模型</span>
+            </div>
+            <Switch
+              :checked="Boolean(settings.fallback_to_env)"
+              @update:checked="(v: boolean) => { if (settings) settings.fallback_to_env = v }"
+            />
+          </div>
         </div>
         <Button :disabled="busy" @click="saveSettings">保存限速参数</Button>
       </section>

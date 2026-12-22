@@ -22,6 +22,7 @@ _SCHEMA_READY: set[str] = set()
 BUILTIN_PRESETS = (
     # name, rpm, tpm, concurrency, max_images, retry_base_delay, daily_limit
     ("智谱免费", 20, 0, 1, 10, 5.0, 0),
+    ("Agnes AI", 9, 0, 2, 10, 5.0, 0),
     ("Groq免费", 10, 7000, 1, 3, 5.0, 100),
     ("Gemini免费", 15, 250000, 2, 10, 5.0, 500),
     ("OpenRouter免费", 20, 0, 2, 10, 5.0, 50),
@@ -56,7 +57,8 @@ _SCHEMA = (
         retry_base_delay REAL NOT NULL DEFAULT 5,
         daily_limit INTEGER NOT NULL DEFAULT 0,
         queue_timeout_seconds REAL NOT NULL DEFAULT 300,
-        active_preset_id INTEGER
+        active_preset_id INTEGER,
+        fallback_to_env INTEGER NOT NULL DEFAULT 0
     )
     """,
     """
@@ -113,6 +115,13 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
 def env_default_settings() -> dict:
     """生效参数的 env 默认值（DB 无记录时使用）。"""
     return {
@@ -124,7 +133,16 @@ def env_default_settings() -> dict:
         "daily_limit": _env_int("AI_DAILY_LIMIT", 0),
         "queue_timeout_seconds": _env_float("AI_QUEUE_TIMEOUT_SECONDS", 300.0),
         "active_preset_id": None,
+        "fallback_to_env": _env_bool("AI_FALLBACK_TO_ENV", False),
     }
+
+
+def _migrate_rate_settings(conn) -> None:
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(ai_rate_settings)").fetchall()]
+    if cols and "fallback_to_env" not in cols:
+        conn.execute(
+            "ALTER TABLE ai_rate_settings ADD COLUMN fallback_to_env INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def ensure_schema(db_path: str | None = None) -> None:
@@ -140,6 +158,7 @@ def ensure_schema(db_path: str | None = None) -> None:
         with sqlite_connection(db_path) as conn:
             for statement in _SCHEMA:
                 conn.execute(statement)
+            _migrate_rate_settings(conn)
             _migrate_analysis_status(conn)
             _seed_builtin_presets(conn)
             _seed_settings(conn)
@@ -209,11 +228,12 @@ def _seed_settings(conn) -> None:
         """
         INSERT INTO ai_rate_settings
             (id, rpm, tpm, concurrency, max_images, retry_base_delay,
-             daily_limit, queue_timeout_seconds, active_preset_id)
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL)
+             daily_limit, queue_timeout_seconds, active_preset_id, fallback_to_env)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
         """,
         (s["rpm"], s["tpm"], s["concurrency"], s["max_images"],
-         s["retry_base_delay"], s["daily_limit"], s["queue_timeout_seconds"]),
+         s["retry_base_delay"], s["daily_limit"], s["queue_timeout_seconds"],
+         1 if s["fallback_to_env"] else 0),
     )
 
 
@@ -324,6 +344,7 @@ def get_settings(db_path: str | None = None) -> dict:
         row = conn.execute("SELECT * FROM ai_rate_settings WHERE id = 1").fetchone()
     if row is None:
         return env_default_settings()
+    keys = row.keys()
     return {
         "rpm": row["rpm"],
         "tpm": row["tpm"],
@@ -333,20 +354,26 @@ def get_settings(db_path: str | None = None) -> dict:
         "daily_limit": row["daily_limit"],
         "queue_timeout_seconds": row["queue_timeout_seconds"],
         "active_preset_id": row["active_preset_id"],
+        "fallback_to_env": bool(row["fallback_to_env"]) if "fallback_to_env" in keys else False,
     }
 
 
 def update_settings(data: dict, db_path: str | None = None) -> dict:
     ensure_schema(db_path)
     allowed = ("rpm", "tpm", "concurrency", "max_images", "retry_base_delay",
-               "daily_limit", "queue_timeout_seconds", "active_preset_id")
+               "daily_limit", "queue_timeout_seconds", "active_preset_id",
+               "fallback_to_env")
     fields = [f for f in allowed if f in data]
     if fields:
         assignments = ", ".join(f"{f} = ?" for f in fields)
+        values = tuple(
+            (1 if data[f] else 0) if f == "fallback_to_env" else data[f]
+            for f in fields
+        )
         with sqlite_connection(db_path) as conn:
             conn.execute(
                 f"UPDATE ai_rate_settings SET {assignments} WHERE id = 1",
-                tuple(data[f] for f in fields),
+                values,
             )
             conn.commit()
     return get_settings(db_path)

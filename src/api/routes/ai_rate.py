@@ -32,6 +32,7 @@ class SettingsPayload(BaseModel):
     retry_base_delay: Optional[float] = Field(default=None, ge=0)
     daily_limit: Optional[int] = None
     queue_timeout_seconds: Optional[float] = Field(default=None, gt=0)
+    fallback_to_env: Optional[bool] = None
 
 
 class ModelPayload(BaseModel):

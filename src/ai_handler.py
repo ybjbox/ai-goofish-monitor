@@ -47,18 +47,10 @@ from src.services.ai_request_compat import (
     remove_temperature_param,
 )
 from src.services.notification_service import build_notification_service
-from src.services.ai_model_router import (
-    ENV_MODEL_KEY,
-    ModelCandidate,
-    list_candidates,
-    mark_cooldown,
-    should_switch_model,
-)
-from src.services.ai_rate_limiter import (
-    compute_backoff_delay,
-    estimate_input_tokens,
-    extract_retry_after,
-    get_rate_limiter,
+from src.services.ai_rate_executor import (
+    execute_ai_analysis,
+    get_client_for_candidate,
+    has_available_ai_candidate,
 )
 from src.utils import convert_goofish_link, retry_on_failure
 
@@ -310,7 +302,7 @@ async def send_ntfy_notification(product_data, reason):
 
 async def get_ai_analysis(product_data, image_paths=None, prompt_text=""):
     """将完整的商品JSON数据和所有图片发送给 AI 进行分析（异步）。"""
-    if not client and not list_candidates():
+    if not has_available_ai_candidate(client):
         safe_print("   [AI分析] 错误：AI客户端未初始化，跳过分析。")
         return None
 
@@ -373,154 +365,21 @@ async def get_ai_analysis(product_data, image_paths=None, prompt_text=""):
     except Exception as e:
         safe_print(f"   [日志] 保存AI分析日志时出错: {e}")
 
-    # 增强的AI调用：多模型按优先级 + 全局限流 + 指数退避重试（fork 改造）
-    candidates = list_candidates()
-    if not candidates:
-        if not client:
-            safe_print("   [AI分析] 错误：AI客户端未初始化，跳过分析。")
-            return None
-        candidates = [ModelCandidate(
-            model_key=ENV_MODEL_KEY, name="env", base_url="",
-            api_key="", model=MODEL_NAME,
-        )]
-
-    limiter = get_rate_limiter()
-    last_error: Exception | None = None
-    for candidate_index, candidate in enumerate(candidates):
-        settings = limiter.settings_for(candidate.preset_id)
-        max_images = max(1, int(settings.get("max_images") or 10))
-        candidate_images = image_data_urls[:max_images]
-        if len(image_data_urls) > max_images:
-            safe_print(
-                f"   [AI分析] 图片 {len(image_data_urls)} 张超过上限 {max_images}，"
-                f"截取前 {max_images} 张（模型 {candidate.name}）"
-            )
-        candidate_text = build_analysis_text_prompt(
-            product_details_json, system_prompt,
-            include_images=bool(candidate_images),
-        )
-        messages = [{"role": "user", "content": build_user_message_content(
-            candidate_text, candidate_images)}]
-        estimated_tokens = estimate_input_tokens(candidate_text, len(candidate_images))
-        candidate_client = _client_for_candidate(candidate)
-        max_retries = 4
-        api_mode = CHAT_COMPLETIONS_API_MODE
-        use_response_format = ENABLE_RESPONSE_FORMAT
-        use_temperature = True
-        for attempt in range(max_retries):
-            try:
-                current_temperature = 0.1 if attempt == 0 else 0.05
-                from src.config import get_ai_request_params
-
-                request_params = build_ai_request_params(
-                    api_mode,
-                    model=candidate.model,
-                    messages=messages,
-                    temperature=current_temperature,
-                    max_output_tokens=4000,
-                    enable_json_output=use_response_format,
-                )
-                if not use_temperature:
-                    request_params = remove_temperature_param(request_params)
-                request_params = get_ai_request_params(**request_params)
-
-                if AI_DEBUG_MODE:
-                    safe_print(f"\n--- [AI DEBUG] 模型 {candidate.name} 第{attempt + 1}次尝试 REQUEST ---")
-                    safe_print(json.dumps(
-                        _build_debug_request_summary(api_mode, request_params),
-                        ensure_ascii=False, indent=2))
-                    safe_print("-----------------------------------\n")
-
-                async with limiter.slot(
-                    candidate.model_key,
-                    preset_id=candidate.preset_id,
-                    estimated_tokens=estimated_tokens,
-                ):
-                    response = await create_ai_response_async(
-                        candidate_client, api_mode, request_params,
-                    )
-                ai_response_content = extract_ai_response_content(response)
-
-                if AI_DEBUG_MODE:
-                    safe_print(f"\n--- [AI DEBUG] 第{attempt + 1}次尝试 ---")
-                    safe_print("--- RAW AI RESPONSE ---")
-                    safe_print(ai_response_content)
-                    safe_print("---------------------\n")
-
-                try:
-                    parsed_response = parse_ai_response_json(ai_response_content)
-                    if validate_ai_response_format(parsed_response):
-                        safe_print(f"   [AI分析] 模型 {candidate.name} 第{attempt + 1}次尝试成功，响应格式验证通过")
-                        return parsed_response
-                    safe_print(f"   [AI分析] 第{attempt + 1}次尝试格式验证失败")
-                    if attempt < max_retries - 1:
-                        continue
-                    raise ValueError("AI响应格式缺少必需字段或字段类型不正确。")
-                except (json.JSONDecodeError, EmptyAIResponseError) as parse_error:
-                    safe_print(f"   [AI分析] 第{attempt + 1}次尝试响应解析失败: {parse_error}")
-                    if attempt < max_retries - 1:
-                        continue
-                    raise parse_error
-
-            except Exception as e:
-                last_error = e
-                if (
-                    api_mode == CHAT_COMPLETIONS_API_MODE
-                    and is_chat_completions_api_unsupported_error(e)
-                ):
-                    api_mode = RESPONSES_API_MODE
-                    safe_print("   [AI分析] 当前服务未实现 Chat Completions API，后续重试将自动回退到 Responses API。")
-                elif api_mode == RESPONSES_API_MODE and is_responses_api_unsupported_error(e):
-                    api_mode = CHAT_COMPLETIONS_API_MODE
-                    safe_print("   [AI分析] 当前服务未实现 Responses API，后续重试将自动回退到 Chat Completions API。")
-                if use_response_format and is_json_output_unsupported_error(e):
-                    use_response_format = False
-                    safe_print("   [AI分析] 当前模型不支持结构化 JSON 输出，后续重试将自动禁用该参数。")
-                if use_temperature and is_temperature_unsupported_error(e):
-                    use_temperature = False
-                    safe_print("   [AI分析] 当前模型不支持 temperature 参数，后续重试将自动禁用该参数。")
-                if AI_DEBUG_MODE:
-                    safe_print(f"\n--- [AI DEBUG] 第{attempt + 1}次尝试 EXCEPTION ---")
-                    safe_print(repr(e))
-                    safe_print(traceback.format_exc())
-                    safe_print("-------------------------------------\n")
-                safe_print(f"   [AI分析] 模型 {candidate.name} 第{attempt + 1}次尝试AI调用失败: {e}")
-                # 限额/503：冷却当前模型，切换到下一个优先级模型
-                if should_switch_model(e) and candidate_index < len(candidates) - 1:
-                    mark_cooldown(candidate, e)
-                    safe_print(f"   [AI分析] 模型 {candidate.name} 限额/不可用，切换到下一个模型")
-                    break
-                if attempt < max_retries - 1:
-                    delay = compute_backoff_delay(
-                        attempt,
-                        float(settings.get("retry_base_delay") or 5.0),
-                        retry_after=extract_retry_after(e),
-                    )
-                    safe_print(f"   [AI分析] {delay:.1f} 秒后准备第{attempt + 2}次重试...")
-                    await asyncio.sleep(delay)
-                    continue
-                if candidate_index < len(candidates) - 1:
-                    safe_print(f"   [AI分析] 模型 {candidate.name} 重试耗尽，切换到下一个模型")
-                    break
-                raise e
-    if last_error is not None:
-        raise last_error
-    return None
+    return await execute_ai_analysis(
+        product_details_json=product_details_json,
+        system_prompt=system_prompt,
+        image_data_urls=image_data_urls,
+        default_client=client,
+        default_model=MODEL_NAME,
+        enable_response_format=ENABLE_RESPONSE_FORMAT,
+        ai_debug_mode=AI_DEBUG_MODE,
+        safe_print=safe_print,
+        validate_response_fn=validate_ai_response_format,
+        debug_summary_fn=_build_debug_request_summary,
+        client_factory=_client_for_candidate,
+    )
 
 
-_CLIENT_CACHE: dict = {}
-
-
-def _client_for_candidate(candidate: ModelCandidate):
-    """env 模型用上游全局 client；配置模型按 base_url+key 缓存客户端。"""
-    if candidate.is_env_default:
-        return client
-    cache_key = (candidate.base_url, candidate.api_key)
-    if cache_key not in _CLIENT_CACHE:
-        from openai import AsyncOpenAI
-
-        _CLIENT_CACHE[cache_key] = AsyncOpenAI(
-            api_key=candidate.api_key or "not-needed",
-            base_url=candidate.base_url or None,
-        )
-    return _CLIENT_CACHE[cache_key]
+def _client_for_candidate(candidate):
+    """兼容旧 monkeypatch 入口：转调独立执行器中的客户端工厂。"""
+    return get_client_for_candidate(candidate, client)

@@ -48,6 +48,10 @@ def test_builtin_presets_seeded_with_daily_limits(db_path):
     presets = {p["name"]: p for p in store.list_presets(db_path)}
     assert presets["智谱免费"]["daily_limit"] == 0
     assert presets["智谱免费"]["concurrency"] == 1
+    assert presets["Agnes AI"]["rpm"] == 9
+    assert presets["Agnes AI"]["concurrency"] == 2
+    assert presets["Agnes AI"]["max_images"] == 10
+    assert presets["Agnes AI"]["daily_limit"] == 0
     assert presets["Groq免费"]["daily_limit"] == 100
     assert presets["Groq免费"]["tpm"] == 7000
     assert presets["Groq免费"]["max_images"] == 3
@@ -251,3 +255,84 @@ def test_multi_model_switch_on_429(monkeypatch, tmp_path):
     # 第一个模型进入冷却
     models = {m["name"]: m for m in store.list_models(db_file)}
     assert models["first"]["cooldown_until"] > 0
+
+
+def test_fallback_to_env_switch_and_proxy_routing(monkeypatch, tmp_path):
+    """验证多模型失败后按开关决定是否回退 .env，以及代理仅用于公网地址。"""
+    import src.ai_handler as ai_handler
+    from types import SimpleNamespace
+    from src.services.ai_rate_executor import (
+        build_execution_candidates,
+        resolve_proxy_for_url,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    db_file = str(tmp_path / "app.sqlite3")
+    monkeypatch.setenv("APP_DATABASE_FILE", db_file)
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        "CREATE TABLE result_items (id INTEGER PRIMARY KEY, result_filename TEXT,"
+        " task_name TEXT, raw_json TEXT)")
+    conn.execute(
+        "CREATE TABLE tasks (task_name TEXT, ai_prompt_base_file TEXT,"
+        " ai_prompt_criteria_file TEXT)")
+    conn.commit()
+    conn.close()
+    store._SCHEMA_READY.discard(db_file)
+    store.create_model({"name": "primary", "model": "m1",
+                        "base_url": "https://a.example/v1"}, db_file)
+
+    dummy_env_client = SimpleNamespace()
+    # 默认关闭：不会追加 env 模型
+    assert [c.name for c in build_execution_candidates(dummy_env_client, "env-m", db_file)] == ["primary"]
+
+    # 开启开关后：队尾追加 env 模型
+    updated = store.update_settings({"fallback_to_env": True}, db_file)
+    assert updated["fallback_to_env"] is True
+    assert [c.name for c in build_execution_candidates(dummy_env_client, "env-m", db_file)] == ["primary", "env"]
+
+    # 端到端验证：primary 429 时自动回退到 env 默认模型
+    calls = []
+
+    class RateLimitError(Exception):
+        status_code = 429
+
+    async def failing_create(**_kwargs):
+        calls.append("primary")
+        raise RateLimitError("429 rate limit")
+
+    async def env_ok_create(**_kwargs):
+        calls.append("env")
+        return SimpleNamespace(output_text=(
+            '{"prompt_version":"v1","is_recommended":true,"reason":"env-ok",'
+            '"risk_tags":[],"criteria_analysis":{"seller_type":"个人"}}'))
+
+    env_client = SimpleNamespace(
+        responses=SimpleNamespace(create=env_ok_create),
+        chat=SimpleNamespace(completions=SimpleNamespace(create=env_ok_create)),
+    )
+    primary_client = SimpleNamespace(
+        responses=SimpleNamespace(create=failing_create),
+        chat=SimpleNamespace(completions=SimpleNamespace(create=failing_create)),
+    )
+
+    monkeypatch.setattr(ai_handler, "client", env_client)
+    monkeypatch.setattr(ai_handler, "MODEL_NAME", "env-m")
+    monkeypatch.setattr(
+        ai_handler,
+        "_client_for_candidate",
+        lambda c: env_client if c.is_env_default else primary_client,
+    )
+    result = asyncio.run(ai_handler.get_ai_analysis(
+        {"商品信息": {"商品ID": "10", "商品标题": "回退测试"}},
+        image_paths=[], prompt_text="请输出 JSON",
+    ))
+    assert result["reason"] == "env-ok"
+    assert calls == ["primary", "env"]
+
+    # 代理路由：公网走代理，内网/localhost 直连
+    monkeypatch.setenv("PROXY_URL", "http://127.0.0.1:7890")
+    assert resolve_proxy_for_url("https://open.bigmodel.cn/api/paas/v4") == "http://127.0.0.1:7890"
+    assert resolve_proxy_for_url("http://192.168.1.10:20128/v1") is None
+    assert resolve_proxy_for_url("http://10.0.0.2:8888/v1") is None
+    assert resolve_proxy_for_url("http://localhost:8888/v1") is None

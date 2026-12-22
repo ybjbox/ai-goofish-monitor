@@ -39,27 +39,82 @@ const {
   isFileOptionsReady,
 } = useResults()
 
+const REANALYZE_BATCH_SIZE = 3
 const failedCount = ref(0)
 const isReanalyzing = ref(false)
+const stopReanalyzeRequested = ref(false)
+const reanalyzeProgress = ref({
+  done: 0,
+  total: 0,
+  succeeded: 0,
+  stillFailed: 0,
+  notified: 0,
+})
 
 watch(selectedFile, async (file) => {
   failedCount.value = file ? await getFailedCount(file).catch(() => 0) : 0
 }, { immediate: true })
 
+function handleStopReanalyze() {
+  stopReanalyzeRequested.value = true
+}
+
 async function handleReanalyze() {
-  if (!selectedFile.value) return
+  if (!selectedFile.value || isReanalyzing.value) return
+  const targetFile = selectedFile.value
+  const initialTotal = failedCount.value
+  if (initialTotal <= 0) return
+
   isReanalyzing.value = true
+  stopReanalyzeRequested.value = false
+  reanalyzeProgress.value = {
+    done: 0,
+    total: initialTotal,
+    succeeded: 0,
+    stillFailed: 0,
+    notified: 0,
+  }
+
+  let stoppedEarlyReason = ''
   try {
-    const result: any = await reanalyzeFailed(selectedFile.value, 20)
+    while (!stopReanalyzeRequested.value && failedCount.value > 0) {
+      const remainingBudget = Math.max(1, initialTotal - reanalyzeProgress.value.done)
+      const batchLimit = Math.min(REANALYZE_BATCH_SIZE, failedCount.value, remainingBudget)
+      const result = await reanalyzeFailed(targetFile, batchLimit)
+
+      reanalyzeProgress.value.done += result.selected
+      reanalyzeProgress.value.succeeded += result.succeeded
+      reanalyzeProgress.value.stillFailed += result.still_failed
+      reanalyzeProgress.value.notified += result.notified
+      failedCount.value = result.remaining_failed
+      await refreshResults()
+
+      if (result.selected === 0 || result.remaining_failed === 0) {
+        break
+      }
+      if (result.succeeded === 0) {
+        stoppedEarlyReason = '当前批次全部失败，已停止后续重试'
+        break
+      }
+      if (reanalyzeProgress.value.done >= initialTotal) {
+        break
+      }
+    }
+
+    const p = reanalyzeProgress.value
+    const suffix = stopReanalyzeRequested.value
+      ? '（已手动停止）'
+      : stoppedEarlyReason
+        ? `（${stoppedEarlyReason}）`
+        : ''
     toast({
-      title: `重新分析完成：成功 ${result.succeeded}，仍失败 ${result.still_failed}，剩余失败 ${result.remaining_failed}`,
+      title: `重新分析结束${suffix}：成功 ${p.succeeded}，仍失败 ${p.stillFailed}，剩余失败 ${failedCount.value}`,
     })
-    failedCount.value = result.remaining_failed
-    await refreshResults()
   } catch (e) {
     toast({ title: '重新分析失败', description: (e as Error).message, variant: 'destructive' })
   } finally {
     isReanalyzing.value = false
+    stopReanalyzeRequested.value = false
   }
 }
 
@@ -180,10 +235,25 @@ async function handleSaveBlacklistRules() {
       @delete="openDeleteDialog"
     />
 
-    <div v-if="selectedFile && failedCount > 0" class="mb-4 flex items-center gap-3">
-      <span class="text-sm text-amber-700">有 {{ failedCount }} 条商品 AI 分析失败</span>
+    <div v-if="selectedFile && (failedCount > 0 || isReanalyzing)" class="mb-4 flex flex-wrap items-center gap-3">
+      <span class="text-sm text-amber-700">
+        <template v-if="isReanalyzing">
+          正在分批重新分析：{{ reanalyzeProgress.done }}/{{ reanalyzeProgress.total }}（成功 {{ reanalyzeProgress.succeeded }}，仍失败 {{ reanalyzeProgress.stillFailed }}）
+        </template>
+        <template v-else>
+          有 {{ failedCount }} 条商品 AI 分析失败
+        </template>
+      </span>
       <Button variant="outline" :disabled="isReanalyzing" @click="handleReanalyze">
-        {{ isReanalyzing ? '重新分析中…' : `重新分析失败项 (${failedCount})` }}
+        {{ isReanalyzing ? '分批重分析中…' : `重新分析失败项 (${failedCount})` }}
+      </Button>
+      <Button
+        v-if="isReanalyzing"
+        variant="ghost"
+        :disabled="stopReanalyzeRequested"
+        @click="handleStopReanalyze"
+      >
+        {{ stopReanalyzeRequested ? '将在本批结束后停止…' : '停止' }}
       </Button>
     </div>
 
