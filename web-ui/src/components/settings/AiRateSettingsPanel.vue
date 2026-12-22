@@ -332,8 +332,9 @@ async function moveModel(index: number, delta: number) {
 
             <div class="flex items-center gap-2.5 text-xs">
               <Switch
-                :checked="model.enabled"
-                @update:checked="(v: boolean) => run(async () => { await updateAiModel(model.id, { enabled: v }) }, v ? '已启用模型' : '已停用模型')"
+                :model-value="Boolean(model.enabled)"
+                :title="model.enabled ? '已启用（点击停用）' : '已停用（点击启用）'"
+                @update:model-value="(v: boolean) => run(async () => { await updateAiModel(model.id, { enabled: Boolean(v) }) }, v ? '已启用模型' : '已停用模型')"
               />
               <button
                 class="text-gray-600 hover:text-gray-900 disabled:opacity-30"
@@ -502,8 +503,8 @@ async function moveModel(index: number, delta: number) {
               </span>
             </div>
             <Switch
-              :checked="Boolean(settings.fallback_to_env)"
-              @update:checked="(v: boolean) => { if (settings) settings.fallback_to_env = v }"
+              :model-value="Boolean(settings.fallback_to_env)"
+              @update:model-value="(v: boolean) => { if (settings) settings.fallback_to_env = Boolean(v) }"
             />
           </div>
         </div>
