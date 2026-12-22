@@ -98,7 +98,16 @@ _SCHEMA = (
         cooldown_until REAL NOT NULL DEFAULT 0
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS ai_rate_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    )
+    """,
 )
+
+BUILTIN_PRESETS_SEED_KEY = "builtin_presets_seeded"
+BUILTIN_PRESETS_SEED_VERSION = "v2"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -207,6 +216,12 @@ def _migrate_analysis_status(conn) -> None:
 
 
 def _seed_builtin_presets(conn) -> None:
+    row = conn.execute(
+        "SELECT value FROM ai_rate_meta WHERE key = ?",
+        (BUILTIN_PRESETS_SEED_KEY,),
+    ).fetchone()
+    if row is not None and row["value"] == BUILTIN_PRESETS_SEED_VERSION:
+        return
     for name, rpm, tpm, conc, max_images, delay, daily in BUILTIN_PRESETS:
         conn.execute(
             """
@@ -217,6 +232,13 @@ def _seed_builtin_presets(conn) -> None:
             """,
             (name, rpm, tpm, conc, max_images, delay, daily),
         )
+    conn.execute(
+        """
+        INSERT INTO ai_rate_meta (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """,
+        (BUILTIN_PRESETS_SEED_KEY, BUILTIN_PRESETS_SEED_VERSION),
+    )
 
 
 def _seed_settings(conn) -> None:
@@ -308,30 +330,54 @@ def update_preset(preset_id: int, data: dict, db_path: str | None = None) -> dic
 
 
 def delete_preset(preset_id: int, db_path: str | None = None) -> bool:
-    """仅自定义预设可删；内置预设返回 False。"""
+    """删除预设（内置与自定义均可删除），并清理模型与全局设置中的悬空引用。"""
     ensure_schema(db_path)
     with sqlite_connection(db_path) as conn:
         cur = conn.execute(
-            "DELETE FROM ai_rate_presets WHERE id = ? AND is_builtin = 0",
+            "DELETE FROM ai_rate_presets WHERE id = ?",
             (preset_id,),
         )
+        if cur.rowcount > 0:
+            conn.execute(
+                "UPDATE ai_models SET preset_id = NULL WHERE preset_id = ?",
+                (preset_id,),
+            )
+            conn.execute(
+                "UPDATE ai_rate_settings SET active_preset_id = NULL WHERE active_preset_id = ?",
+                (preset_id,),
+            )
         conn.commit()
         return cur.rowcount > 0
 
 
 def reset_builtin_presets(db_path: str | None = None) -> list[dict]:
+    """恢复全部内置预设（已删除的重新补回，已修改的重置为默认参数）。"""
     ensure_schema(db_path)
     with sqlite_connection(db_path) as conn:
         for name, rpm, tpm, conc, max_images, delay, daily in BUILTIN_PRESETS:
-            conn.execute(
-                """
-                UPDATE ai_rate_presets
-                SET rpm = ?, tpm = ?, concurrency = ?, max_images = ?,
-                    retry_base_delay = ?, daily_limit = ?
-                WHERE name = ? AND is_builtin = 1
-                """,
-                (rpm, tpm, conc, max_images, delay, daily, name),
-            )
+            existing = conn.execute(
+                "SELECT id FROM ai_rate_presets WHERE name = ?", (name,)
+            ).fetchone()
+            if existing is not None:
+                conn.execute(
+                    """
+                    UPDATE ai_rate_presets
+                    SET rpm = ?, tpm = ?, concurrency = ?, max_images = ?,
+                        retry_base_delay = ?, daily_limit = ?, is_builtin = 1
+                    WHERE id = ?
+                    """,
+                    (rpm, tpm, conc, max_images, delay, daily, existing["id"]),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO ai_rate_presets
+                        (name, rpm, tpm, concurrency, max_images, retry_base_delay,
+                         daily_limit, is_builtin)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                    """,
+                    (name, rpm, tpm, conc, max_images, delay, daily),
+                )
         conn.commit()
     return list_presets(db_path)
 
@@ -614,6 +660,16 @@ def _row_to_model(row, *, include_key: bool = True) -> dict:
     else:
         data["api_key_set"] = bool(row["api_key"])
     return data
+
+
+def get_model(model_id: int, db_path: str | None = None, *,
+              include_key: bool = True) -> dict | None:
+    ensure_schema(db_path)
+    with sqlite_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM ai_models WHERE id = ?", (model_id,)
+        ).fetchone()
+    return _row_to_model(row, include_key=include_key) if row else None
 
 
 def list_models(db_path: str | None = None, *, include_key: bool = True) -> list[dict]:

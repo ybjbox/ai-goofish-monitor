@@ -76,8 +76,30 @@ export const updateAiModel = (id: number, data: Record<string, unknown>) =>
 export const deleteAiModel = (id: number) => http(`/api/ai-rate/models/${id}`, json('DELETE'))
 export const reorderAiModels = (orderedIds: number[]) =>
   http('/api/ai-rate/models/reorder', json('POST', { ordered_ids: orderedIds }))
-export const fetchProviderModels = async (baseUrl: string, apiKey: string): Promise<string[]> =>
-  (await http('/api/ai-rate/fetch-models', json('POST', { base_url: baseUrl, api_key: apiKey }))).models
+export const fetchProviderModels = async (
+  baseUrl: string,
+  apiKey: string,
+  options?: { modelId?: number; useEnvKey?: boolean },
+): Promise<string[]> =>
+  (
+    await http(
+      '/api/ai-rate/fetch-models',
+      json('POST', {
+        base_url: baseUrl,
+        api_key: apiKey,
+        model_id: options?.modelId,
+        use_env_key: options?.useEnvKey ?? false,
+      }),
+    )
+  ).models
+
+export const testAiModel = (payload: {
+  model_id?: number
+  base_url?: string
+  api_key?: string
+  model?: string
+}): Promise<{ success: boolean; message: string; response?: string }> =>
+  http('/api/ai-rate/models/test', json('POST', payload))
 
 export const getFailedCount = async (filename: string): Promise<number> =>
   (await http(`/api/results/${filename}/failed-count`)).failed_count

@@ -60,6 +60,15 @@ class ReorderPayload(BaseModel):
 class FetchModelsPayload(BaseModel):
     base_url: str
     api_key: str = ""
+    model_id: Optional[int] = None
+    use_env_key: bool = False
+
+
+class TestModelPayload(BaseModel):
+    model_id: Optional[int] = None
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
 
 
 # ---------- 生效参数 ----------
@@ -103,7 +112,7 @@ async def put_preset(preset_id: int, payload: PresetPayload):
 @router.delete("/presets/{preset_id}")
 async def delete_preset(preset_id: int):
     if not store.delete_preset(preset_id):
-        raise HTTPException(status_code=400, detail="内置预设不可删除或预设不存在")
+        raise HTTPException(status_code=404, detail="预设不存在")
     return {"message": "预设已删除"}
 
 
@@ -163,11 +172,98 @@ async def reorder_models(payload: ReorderPayload):
 @router.post("/fetch-models")
 async def fetch_models(payload: FetchModelsPayload):
     """后端代理请求服务商 /models，返回模型 ID 列表供下拉选择。"""
+    api_key = payload.api_key
+    if not api_key and payload.model_id:
+        saved = store.get_model(payload.model_id, include_key=True)
+        if saved:
+            api_key = saved.get("api_key", "")
+    if not api_key and payload.use_env_key:
+        from src.infrastructure.config.env_manager import env_manager
+        api_key = env_manager.get_value("OPENAI_API_KEY", "") or ""
     try:
-        model_ids = await fetch_model_list(payload.base_url, payload.api_key)
+        model_ids = await fetch_model_list(payload.base_url, api_key)
     except ModelListFetchError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"models": model_ids}
+
+
+@router.post("/models/test")
+async def test_model_connection(payload: TestModelPayload):
+    """测试多模型列表中单个模型（已保存或编辑中）的连接是否可用。"""
+    import httpx
+    from openai import AsyncOpenAI
+    from src.infrastructure.external.ai_client import _sanitize_no_proxy_env
+    from src.services.ai_rate_executor import resolve_proxy_for_url
+    from src.services.ai_request_compat import (
+        CHAT_COMPLETIONS_API_MODE,
+        RESPONSES_API_MODE,
+        build_ai_request_params,
+        create_ai_response_async,
+        is_chat_completions_api_unsupported_error,
+    )
+    from src.services.ai_response_parser import extract_ai_response_content
+
+    base_url = (payload.base_url or "").strip()
+    api_key = payload.api_key or ""
+    model_name = (payload.model or "").strip()
+
+    if payload.model_id:
+        saved = store.get_model(payload.model_id, include_key=True)
+        if saved is None:
+            raise HTTPException(status_code=404, detail="模型不存在")
+        base_url = base_url or saved.get("base_url", "")
+        api_key = api_key or saved.get("api_key", "")
+        model_name = model_name or saved.get("model", "")
+
+    if not base_url or not model_name:
+        raise HTTPException(status_code=400, detail="请填写 Base URL 和模型 ID")
+
+    try:
+        _sanitize_no_proxy_env()
+        client_params = {
+            "api_key": api_key or "not-needed",
+            "base_url": base_url,
+            "timeout": 30.0,
+        }
+        proxy_url = resolve_proxy_for_url(base_url)
+        if proxy_url:
+            client_params["http_client"] = httpx.AsyncClient(proxy=proxy_url)
+
+        client = AsyncOpenAI(**client_params)
+        messages = [{"role": "user", "content": "Hello, this is a test message. Please reply with 'OK'."}]
+        api_mode = CHAT_COMPLETIONS_API_MODE
+        try:
+            response = await create_ai_response_async(
+                client,
+                api_mode,
+                build_ai_request_params(
+                    api_mode,
+                    model=model_name,
+                    messages=messages,
+                    max_output_tokens=16,
+                ),
+            )
+        except Exception as exc:
+            if not is_chat_completions_api_unsupported_error(exc):
+                raise
+            api_mode = RESPONSES_API_MODE
+            response = await create_ai_response_async(
+                client,
+                api_mode,
+                build_ai_request_params(
+                    api_mode,
+                    model=model_name,
+                    messages=messages,
+                    max_output_tokens=16,
+                ),
+            )
+        return {
+            "success": True,
+            "message": f"模型 {model_name} 连接测试成功！",
+            "response": extract_ai_response_content(response),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"模型连接测试失败: {exc}")
 
 
 def _mask(model: dict) -> dict:

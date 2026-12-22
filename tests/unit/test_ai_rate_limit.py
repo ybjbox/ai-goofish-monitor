@@ -70,8 +70,23 @@ def test_preset_crud_and_apply(db_path):
     assert settings["rpm"] == 6
     assert settings["daily_limit"] == 30
     assert store.delete_preset(created["id"], db_path) is True
+    # 内置预设也允许删除，重启重新 ensure_schema 不会复活，同时清理悬空引用
     builtin = store.list_presets(db_path)[0]
-    assert store.delete_preset(builtin["id"], db_path) is False
+    builtin_name = builtin["name"]
+    store.apply_preset(builtin["id"], db_path)
+    model = store.create_model(
+        {"name": "M", "model": "m", "base_url": "https://x/v1", "preset_id": builtin["id"]},
+        db_path,
+    )
+    assert store.delete_preset(builtin["id"], db_path) is True
+    assert store.get_settings(db_path)["active_preset_id"] is None
+    assert store.get_model(model["id"], db_path)["preset_id"] is None
+    store._SCHEMA_READY.discard(db_path)
+    store.ensure_schema(db_path)
+    assert builtin_name not in {p["name"] for p in store.list_presets(db_path)}
+    # 点击恢复内置默认可重新找回被删除的内置预设
+    restored = {p["name"] for p in store.reset_builtin_presets(db_path)}
+    assert builtin_name in restored
 
 
 def test_daily_limit_blocks_without_queue(db_path):
