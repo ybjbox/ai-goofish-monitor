@@ -668,8 +668,8 @@ async function moveModel(index: number, delta: number) {
               <Label class="text-xs text-gray-600">最小降价比例（%）</Label>
               <Input v-model.number="settings.price_drop_min_percent" type="number" min="0" />
             </div>
-            <div class="flex items-end">
-              <Button variant="outline" size="sm" :disabled="busy" @click="saveSettings">保存降价门槛</Button>
+            <div class="flex items-end justify-end">
+              <Button size="sm" :disabled="busy" @click="saveSettings">保存降价门槛</Button>
             </div>
           </div>
         </div>
