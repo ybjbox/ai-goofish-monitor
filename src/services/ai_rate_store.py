@@ -65,6 +65,7 @@ _SCHEMA = (
         task_cooldown_min_seconds INTEGER NOT NULL DEFAULT 30,
         task_cooldown_max_seconds INTEGER NOT NULL DEFAULT 90,
         cron_jitter_seconds INTEGER NOT NULL DEFAULT 60,
+        max_items_per_run INTEGER NOT NULL DEFAULT 20,
         price_drop_reeval_enabled INTEGER NOT NULL DEFAULT 1,
         price_drop_min_amount REAL NOT NULL DEFAULT 10.0,
         price_drop_min_percent REAL NOT NULL DEFAULT 2.0
@@ -158,6 +159,7 @@ def env_default_settings() -> dict:
         "task_cooldown_min_seconds": max(0, _env_int("TASK_COOLDOWN_MIN_SECONDS", 30)),
         "task_cooldown_max_seconds": max(0, _env_int("TASK_COOLDOWN_MAX_SECONDS", 90)),
         "cron_jitter_seconds": max(0, _env_int("TASK_CRON_JITTER_SECONDS", 60)),
+        "max_items_per_run": max(0, _env_int("TASK_MAX_ITEMS_PER_RUN", 20)),
         "price_drop_reeval_enabled": _env_bool("PRICE_DROP_REEVAL_ENABLED", True),
         "price_drop_min_amount": max(0.0, _env_float("PRICE_DROP_MIN_AMOUNT", 10.0)),
         "price_drop_min_percent": max(0.0, _env_float("PRICE_DROP_MIN_PERCENT", 2.0)),
@@ -176,6 +178,7 @@ def _migrate_rate_settings(conn) -> None:
         ("task_cooldown_min_seconds", "INTEGER NOT NULL DEFAULT 30"),
         ("task_cooldown_max_seconds", "INTEGER NOT NULL DEFAULT 90"),
         ("cron_jitter_seconds", "INTEGER NOT NULL DEFAULT 60"),
+        ("max_items_per_run", "INTEGER NOT NULL DEFAULT 20"),
         ("price_drop_reeval_enabled", "INTEGER NOT NULL DEFAULT 1"),
         ("price_drop_min_amount", "REAL NOT NULL DEFAULT 10.0"),
         ("price_drop_min_percent", "REAL NOT NULL DEFAULT 2.0"),
@@ -284,8 +287,9 @@ def _seed_settings(conn) -> None:
              daily_limit, queue_timeout_seconds, active_preset_id, fallback_to_env,
              slim_ai_payload, task_queue_enabled, max_concurrent_tasks,
              task_cooldown_min_seconds, task_cooldown_max_seconds, cron_jitter_seconds,
+             max_items_per_run,
              price_drop_reeval_enabled, price_drop_min_amount, price_drop_min_percent)
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (s["rpm"], s["tpm"], s["concurrency"], s["max_images"],
          s["retry_base_delay"], s["daily_limit"], s["queue_timeout_seconds"],
@@ -296,6 +300,7 @@ def _seed_settings(conn) -> None:
          s["task_cooldown_min_seconds"],
          s["task_cooldown_max_seconds"],
          s["cron_jitter_seconds"],
+         s["max_items_per_run"],
          1 if s["price_drop_reeval_enabled"] else 0,
          s["price_drop_min_amount"],
          s["price_drop_min_percent"]),
@@ -450,6 +455,7 @@ def get_settings(db_path: str | None = None) -> dict:
         "task_cooldown_min_seconds": int(row["task_cooldown_min_seconds"]) if "task_cooldown_min_seconds" in keys else 30,
         "task_cooldown_max_seconds": int(row["task_cooldown_max_seconds"]) if "task_cooldown_max_seconds" in keys else 90,
         "cron_jitter_seconds": int(row["cron_jitter_seconds"]) if "cron_jitter_seconds" in keys else 60,
+        "max_items_per_run": int(row["max_items_per_run"]) if "max_items_per_run" in keys else 20,
         "price_drop_reeval_enabled": bool(row["price_drop_reeval_enabled"]) if "price_drop_reeval_enabled" in keys else True,
         "price_drop_min_amount": float(row["price_drop_min_amount"]) if "price_drop_min_amount" in keys else 10.0,
         "price_drop_min_percent": float(row["price_drop_min_percent"]) if "price_drop_min_percent" in keys else 2.0,
@@ -470,6 +476,7 @@ def update_settings(data: dict, db_path: str | None = None) -> dict:
         "fallback_to_env", "slim_ai_payload", "task_queue_enabled",
         "max_concurrent_tasks", "task_cooldown_min_seconds",
         "task_cooldown_max_seconds", "cron_jitter_seconds",
+        "max_items_per_run",
         "price_drop_reeval_enabled", "price_drop_min_amount",
         "price_drop_min_percent",
     )

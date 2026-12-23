@@ -28,6 +28,7 @@ export interface RateSettings {
   task_cooldown_min_seconds?: number
   task_cooldown_max_seconds?: number
   cron_jitter_seconds?: number
+  max_items_per_run?: number
   price_drop_reeval_enabled?: boolean
   price_drop_min_amount?: number
   price_drop_min_percent?: number

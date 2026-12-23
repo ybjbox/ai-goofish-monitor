@@ -201,3 +201,20 @@ def test_slim_product_payload_and_ai_stability_fixes():
     # 兼容更多网关拒绝 response_format / grammar-constrained decoding 的报错
     assert is_json_output_unsupported_error(Exception("400 grammar-constrained decoding failed for json"))
     assert is_json_output_unsupported_error(Exception("Error 400: response_format is invalid for this endpoint"))
+
+
+def test_max_items_per_run_setting_and_risk_control_not_swallowed(db_path):
+    # 默认单次最多抓取 20 条新商品详情，防止新关键词冷启动一波撞风控
+    default_cfg = store.get_settings(db_path)
+    assert default_cfg["max_items_per_run"] == 20
+
+    updated = store.update_settings({"max_items_per_run": 15}, db_path)
+    assert updated["max_items_per_run"] == 15
+    assert store.update_settings({"max_items_per_run": 0}, db_path)["max_items_per_run"] == 0
+
+    # 防回归：确认 src/scraper.py 详情页异常处理中 RiskControlError 必须在 except Exception 之前重新抛出
+    from pathlib import Path
+    scraper_src = Path("src/scraper.py").read_text(encoding="utf-8")
+    reraised_idx = scraper_src.find("except (RiskControlError, LoginRequiredError):\n                            raise")
+    detail_err_idx = scraper_src.find("错误: 处理商品详情时发生未知错误")
+    assert reraised_idx != -1 and detail_err_idx != -1 and reraised_idx < detail_err_idx

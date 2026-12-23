@@ -1006,8 +1006,22 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                         log_time(f"第 {page_num} 页响应无效，跳过。")
                         continue
 
+                    search_json = await current_response.json()
+                    search_ret = str(await safe_get(search_json, "ret", default=[]))
+                    if "FAIL_SYS_USER_VALIDATE" in search_ret:
+                        print(
+                            "\n==================== CRITICAL BLOCK DETECTED ===================="
+                        )
+                        print(
+                            "检测到闲鱼搜索页反爬虫验证 (FAIL_SYS_USER_VALIDATE)，程序将立即终止。"
+                        )
+                        print(
+                            "==================================================================="
+                        )
+                        raise RiskControlError("FAIL_SYS_USER_VALIDATE")
+
                     basic_items = await _parse_search_results_json(
-                        await current_response.json(), f"第 {page_num} 页"
+                        search_json, f"第 {page_num} 页"
                     )
                     if not basic_items:
                         break
@@ -1022,11 +1036,20 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                         )
                     )
 
+                    run_item_limit = max(
+                        0, int(rate_store.get_settings().get("max_items_per_run") or 0)
+                    )
                     total_items_on_page = len(basic_items)
                     for i, item_data in enumerate(basic_items, 1):
                         if debug_limit > 0 and processed_item_count >= debug_limit:
                             log_time(
                                 f"已达到调试上限 ({debug_limit})，停止获取新商品。"
+                            )
+                            stop_scraping = True
+                            break
+                        if run_item_limit > 0 and processed_item_count >= run_item_limit:
+                            log_time(
+                                f"[防风控] 已达到单次运行最多抓取新商品上限 ({run_item_limit} 条)，本轮安全收手，剩余商品留待下一轮定时继续抓。"
                             )
                             stop_scraping = True
                             break
@@ -1241,6 +1264,8 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                         "----------------------------------------------------"
                                     )
 
+                        except (RiskControlError, LoginRequiredError):
+                            raise
                         except PlaywrightTimeoutError:
                             print(f"   错误: 访问商品详情页或等待API响应超时。")
                         except Exception as e:

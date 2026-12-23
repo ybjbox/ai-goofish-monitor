@@ -614,7 +614,7 @@ async function moveModel(index: number, delta: number) {
       </CardHeader>
 
       <CardContent v-if="settings">
-        <div class="grid gap-3 md:grid-cols-4">
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div class="grid gap-1">
             <Label class="text-xs text-gray-600">同时运行爬虫上限</Label>
             <Input v-model.number="settings.max_concurrent_tasks" type="number" min="1" />
@@ -631,10 +631,14 @@ async function moveModel(index: number, delta: number) {
             <Label class="text-xs text-gray-600">定时随机偏移（秒，0=关）</Label>
             <Input v-model.number="settings.cron_jitter_seconds" type="number" min="0" />
           </div>
+          <div class="grid gap-1">
+            <Label class="text-xs text-gray-600">单次最多抓新详情（条，0=不限）</Label>
+            <Input v-model.number="settings.max_items_per_run" type="number" min="0" />
+          </div>
         </div>
-        <div class="mt-3 flex items-center justify-between gap-2">
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span class="text-xs text-gray-500">
-            推荐保持「同时运行上限 = 1」，哪怕 3 个任务都设每 2 小时也会自动挨个错峰跑，且 NAS 内存更稳。
+            推荐保持「同时运行上限 = 1」「单次最多抓新详情 = 20」：换新关键词也不会一口气连点几百个详情页撞风控，遇到风控验证会立即终止本轮。
           </span>
           <Button size="sm" :disabled="busy" @click="saveSettings">保存防风控设置</Button>
         </div>
