@@ -187,59 +187,59 @@ async function handleConfirmCleanup(rowIds: number[], compactAfter: boolean) {
 
 <template>
   <Dialog :open="open" @update:open="(val: boolean) => emit('update:open', val)">
-    <DialogContent class="sm:max-w-[700px] max-h-[88vh] overflow-y-auto">
-      <DialogHeader>
-        <DialogTitle>前置排除词管理{{ taskName ? `（${taskName}）` : '' }}</DialogTitle>
-        <DialogDescription>
+    <DialogContent class="flex flex-col w-[calc(100vw-2rem)] sm:max-w-[720px] max-h-[88vh] overflow-y-auto overflow-x-hidden">
+      <DialogHeader class="min-w-0 pr-6">
+        <DialogTitle class="break-words">前置排除词管理{{ taskName ? `（${taskName}）` : '' }}</DialogTitle>
+        <DialogDescription class="break-words">
           爬虫抓取时命中排除词将直接跳过——不打开详情页、不下图片、不消耗 AI 次数。可先正常抓一批数据后，让 AI 自动复盘推荐。
         </DialogDescription>
       </DialogHeader>
 
       <div v-if="loading" class="py-6 text-center text-sm text-gray-500">加载中…</div>
 
-      <div v-else class="space-y-4">
+      <div v-else class="min-w-0 space-y-4">
         <!-- 启用开关 -->
-        <div class="flex items-center justify-between rounded-lg border bg-slate-50/70 px-3.5 py-2.5">
-          <div>
+        <div class="flex items-center justify-between gap-3 rounded-lg border bg-slate-50/70 px-3.5 py-2.5">
+          <div class="min-w-0 flex-1">
             <Label class="text-sm font-medium">启用该任务前置排除词拦截</Label>
             <p class="text-xs text-gray-500">关闭后将保留词表，但抓取时不做前置跳过</p>
           </div>
-          <Switch :model-value="enabled" @update:model-value="(v: boolean) => (enabled = Boolean(v))" />
+          <Switch class="shrink-0" :model-value="enabled" @update:model-value="(v: boolean) => (enabled = Boolean(v))" />
         </div>
 
         <!-- 区块 A：AI 自动复盘推荐 -->
-        <div class="space-y-3 rounded-lg border border-blue-100 bg-blue-50/40 p-3.5">
+        <div class="min-w-0 space-y-3 rounded-lg border border-blue-100 bg-blue-50/40 p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-blue-950">AI 自动分析历史结果并推荐排除词</div>
-              <div class="text-xs text-blue-800/80">
+              <div class="text-xs text-blue-800/80 break-words">
                 仅消耗 1 次纯文本模型调用，本地精确验算每个词能拦几条垃圾、会不会误伤已推荐好商品
               </div>
             </div>
-            <Button size="sm" :disabled="suggesting || saving" @click="handleSuggest">
+            <Button size="sm" class="shrink-0" :disabled="suggesting || saving" @click="handleSuggest">
               {{ suggesting ? 'AI 分析中…' : '✨ AI 自动推荐' }}
             </Button>
           </div>
 
-          <p v-if="suggestSummary" class="text-xs text-blue-900">{{ suggestSummary }}</p>
+          <p v-if="suggestSummary" class="text-xs text-blue-900 break-words">{{ suggestSummary }}</p>
 
-          <div v-if="suggestions.length" class="space-y-2">
-            <div class="max-h-[260px] space-y-2 overflow-y-auto pr-1">
+          <div v-if="suggestions.length" class="min-w-0 space-y-2">
+            <div class="max-h-[260px] space-y-2 overflow-y-auto overflow-x-hidden pr-1">
               <label
                 v-for="item in suggestions"
                 :key="item.keyword"
-                class="flex cursor-pointer items-start gap-2.5 rounded-md border bg-white px-3 py-2 text-xs transition-colors hover:bg-slate-50"
+                class="flex min-w-0 cursor-pointer items-start gap-2.5 rounded-md border bg-white px-3 py-2 text-xs transition-colors hover:bg-slate-50"
                 :class="item.recommended_hits > 0 ? 'border-amber-300 bg-amber-50/40' : ''"
               >
                 <input
                   type="checkbox"
-                  class="mt-0.5 h-4 w-4 rounded border-gray-300"
+                  class="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-300"
                   :checked="selectedSuggestions.includes(item.keyword)"
                   @change="toggleSuggestion(item.keyword)"
                 />
                 <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="font-semibold text-gray-900 text-sm">{{ item.keyword }}</span>
+                    <span class="font-semibold text-gray-900 text-sm break-all">{{ item.keyword }}</span>
                     <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">
                       {{ item.category }}
                     </span>
@@ -253,8 +253,8 @@ async function handleConfirmCleanup(rowIds: number[], compactAfter: boolean) {
                       ⚠ 可能误伤 {{ item.recommended_hits }} 条已推荐商品
                     </span>
                   </div>
-                  <div class="text-gray-600">{{ item.reason }}</div>
-                  <div v-if="item.sample_titles.length" class="truncate text-gray-400">
+                  <div class="text-gray-600 break-words">{{ item.reason }}</div>
+                  <div v-if="item.sample_titles.length" class="line-clamp-2 break-all text-gray-400">
                     示例：{{ item.sample_titles.join(' ｜ ') }}
                   </div>
                 </div>

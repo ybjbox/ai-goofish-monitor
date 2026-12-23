@@ -81,7 +81,7 @@ function formatTime(raw: string): string {
 </script>
 
 <template>
-  <div class="space-y-3 rounded-lg border border-amber-200 bg-amber-50/40 p-3.5">
+  <div class="min-w-0 overflow-hidden space-y-3 rounded-lg border border-amber-200 bg-amber-50/40 p-3.5">
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
       <div class="font-medium text-amber-950">
         待清理预览清单：共 {{ visibleItems.length }} 条

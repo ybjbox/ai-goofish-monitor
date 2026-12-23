@@ -95,16 +95,16 @@ async function handleToggleSold() {
 
 <template>
   <Dialog :open="open" @update:open="(val: boolean) => emit('update:open', val)">
-    <DialogContent v-if="item" class="sm:max-w-[920px] max-h-[90vh] overflow-y-auto">
-      <DialogHeader>
-        <DialogTitle class="pr-6 text-base leading-snug">
+    <DialogContent v-if="item" class="flex flex-col w-[calc(100vw-2rem)] sm:max-w-[920px] max-h-[90vh] overflow-y-auto overflow-x-hidden">
+      <DialogHeader class="min-w-0 pr-6">
+        <DialogTitle class="text-base leading-snug break-words">
           {{ item.商品信息.商品标题 }}
         </DialogTitle>
       </DialogHeader>
 
-      <div class="grid gap-5 md:grid-cols-2">
+      <div class="grid min-w-0 gap-5 md:grid-cols-2">
         <!-- 左侧：多图相册（纯读本地存档 URL，不额外请求闲鱼） -->
-        <div class="space-y-2.5">
+        <div class="min-w-0 space-y-2.5">
           <div class="relative aspect-square overflow-hidden rounded-xl border bg-slate-100">
             <img
               v-if="images[activeImageIdx]"
@@ -151,7 +151,7 @@ async function handleToggleSold() {
         </div>
 
         <!-- 右侧：价格、状态检测、完整正文与 AI 评估 -->
-        <div class="flex flex-col space-y-3.5 text-sm">
+        <div class="min-w-0 flex flex-col space-y-3.5 text-sm">
           <!-- 价格与状态 -->
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-2xl font-bold text-rose-600">{{ item.商品信息.当前售价 }}</span>
