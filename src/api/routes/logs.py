@@ -6,7 +6,10 @@ from typing import Optional, Tuple, List
 import aiofiles
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
-from src.api.dependencies import get_task_service
+from src.api.dependencies import get_process_service, get_task_service
+from src.services import ai_rate_store as rate_store
+from src.services.log_progress_parser import parse_task_log_progress
+from src.services.process_service import ProcessService
 from src.services.task_service import TaskService
 from src.utils import resolve_task_log_path
 
@@ -99,6 +102,36 @@ async def get_logs(
             status_code=500,
             content={"new_content": f"\n读取日志文件时出错: {e}", "new_pos": from_pos}
         )  
+
+
+@router.get("/summary")
+async def get_logs_summary(
+    task_id: Optional[int] = Query(default=None, ge=0),
+    task_service: TaskService = Depends(get_task_service),
+    process_service: ProcessService = Depends(get_process_service),
+):
+    """获取任务最近一轮运行的实时抓取与 AI 分析进度汇总。"""
+    if task_id is None:
+        return JSONResponse(status_code=400, content={"detail": "缺少 task_id"})
+
+    task = await task_service.get_task(task_id)
+    if not task:
+        return JSONResponse(status_code=404, content={"detail": "任务不存在或已删除"})
+
+    log_file_path = resolve_task_log_path(task_id, task.task_name)
+    is_running = process_service.is_running(task_id) or bool(getattr(task, "is_running", False))
+    is_queued = process_service.is_queued(task_id)
+    queue_position = process_service.queue_position(task_id)
+    item_limit = max(0, int(rate_store.get_settings().get("max_items_per_run") or 0))
+    summary = parse_task_log_progress(
+        log_file_path,
+        is_running=is_running,
+        is_queued=is_queued,
+        queue_position=queue_position,
+        configured_max_pages=int(getattr(task, "max_pages", 0) or 0),
+        configured_item_limit=item_limit,
+    )
+    return {"task_id": task_id, "task_name": task.task_name, **summary}
 
 
 @router.get("/tail")

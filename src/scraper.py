@@ -983,6 +983,13 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
 
                 log_time("所有筛选已完成，开始处理商品列表...")
 
+                run_started_at = datetime.now()
+                scanned_count = 0
+                skipped_existing_count = 0
+                skipped_prefilter_count = 0
+                price_drop_count = 0
+                pages_processed = 0
+
                 current_response = (
                     final_response
                     if final_response and final_response.ok
@@ -991,6 +998,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                 for page_num in range(1, max_pages + 1):
                     if stop_scraping:
                         break
+                    pages_processed = page_num
                     log_time(f"开始处理第 {page_num}/{max_pages} 页 ...")
 
                     if page_num > 1:
@@ -1039,6 +1047,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                     run_item_limit = max(
                         0, int(rate_store.get_settings().get("max_items_per_run") or 0)
                     )
+                    effective_limit = debug_limit if debug_limit > 0 else run_item_limit
                     total_items_on_page = len(basic_items)
                     for i, item_data in enumerate(basic_items, 1):
                         if debug_limit > 0 and processed_item_count >= debug_limit:
@@ -1054,6 +1063,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                             stop_scraping = True
                             break
 
+                        scanned_count += 1
                         unique_key = get_link_unique_key(item_data["商品链接"])
                         price_drop_info = None
                         if unique_key in processed_links:
@@ -1066,10 +1076,12 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                     min_percent=float(drop_cfg.get("price_drop_min_percent") or 2.0),
                                 )
                             if price_drop_info is None:
+                                skipped_existing_count += 1
                                 log_time(
                                     f"[页内进度 {i}/{total_items_on_page}] 商品 '{item_data['商品标题'][:20]}...' 已存在，跳过。"
                                 )
                                 continue
+                            price_drop_count += 1
                             active_item_prices[unique_key] = price_drop_info.new_price
                             log_time(
                                 f"[页内进度 {i}/{total_items_on_page}] [降价重评] 发现降价商品 "
@@ -1083,6 +1095,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                             item_data.get("商品标题", ""), exclude_rule
                         )
                         if pre_block_reason:
+                            skipped_prefilter_count += 1
                             log_time(
                                 f"[页内进度 {i}/{total_items_on_page}] [前置过滤-标题] 跳过 '{item_data['商品标题'][:24]}...' ({pre_block_reason})"
                             )
@@ -1189,6 +1202,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                     f"{item_data.get('商品标题', '')} {detail_desc}", exclude_rule
                                 )
                                 if detail_block_reason:
+                                    skipped_prefilter_count += 1
                                     log_time(
                                         f"[页内进度 {i}/{total_items_on_page}] [前置过滤-详情] 跳过 '{item_data['商品标题'][:24]}...' ({detail_block_reason})"
                                     )
@@ -1275,6 +1289,14 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                             # --- 修改: 增加关闭页面后的短暂整理时间 ---
                             await random_sleep(2, 4)  # 原来是 (1, 2.5)
 
+                    limit_suffix = f"/{effective_limit}" if effective_limit > 0 else ""
+                    drop_suffix = f" · 降价重评 {price_drop_count}" if price_drop_count else ""
+                    log_time(
+                        f"[抓取进度] 第 {page_num}/{max_pages} 页完成：累计扫描 {scanned_count} 条"
+                        f"（新详情 {processed_item_count}{limit_suffix} · 已存在跳过 {skipped_existing_count}"
+                        f" · 前置过滤 {skipped_prefilter_count}{drop_suffix}）"
+                    )
+
                     # --- 新增: 在处理完一页所有商品后，翻页前，增加一个更长的“休息”时间 ---
                     if not stop_scraping and page_num < max_pages:
                         print(
@@ -1304,8 +1326,22 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                 raise
             finally:
                 if analysis_dispatcher is not None:
-                    log_time("等待后台分析任务完成...")
+                    snap = analysis_dispatcher.stats_snapshot()
+                    if snap["pending"] > 0:
+                        log_time(
+                            f"等待后台 AI 分析完成（当前已完成 {snap['completed']}/{snap['submitted']}，剩余 {snap['pending']} 条）..."
+                        )
+                    else:
+                        log_time("等待后台分析任务完成...")
                     await analysis_dispatcher.join()
+                    final_snap = analysis_dispatcher.stats_snapshot()
+                    elapsed_sec = int(max(0, (datetime.now() - run_started_at).total_seconds())) if "run_started_at" in locals() else 0
+                    mins, secs = divmod(elapsed_sec, 60)
+                    log_time(
+                        f"[本轮战报] 耗时 {mins:02d}:{secs:02d} | 处理 {locals().get('pages_processed', 0)}/{max_pages} 页 | "
+                        f"扫描 {locals().get('scanned_count', 0)} 条（新详情 {processed_item_count} / 已存在 {locals().get('skipped_existing_count', 0)} / 前置拦截 {locals().get('skipped_prefilter_count', 0)} / 降价重评 {locals().get('price_drop_count', 0)}）| "
+                        f"AI 分析 {final_snap['completed']}/{final_snap['submitted']}（推荐 {final_snap['recommended']} / 不推荐 {final_snap['rejected']} / 失败 {final_snap['failed']}）"
+                    )
                 log_time("任务执行完毕，浏览器将在5秒后自动关闭...")
                 await asyncio.sleep(5)
                 if debug_limit:

@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional
 
 from src.keyword_rule_engine import build_search_text, evaluate_keyword_rules
+from src.services.ai_rate_store import derive_analysis_status
+from src.utils import log_time
 
 
 SellerLoader = Callable[[str], Awaitable[dict]]
@@ -54,9 +56,27 @@ class ItemAnalysisDispatcher:
         self._notifier = notifier
         self._saver = saver
         self._tasks: set[asyncio.Task] = set()
+        self.submitted_count = 0
         self.completed_count = 0
+        self.finished_count = 0
+        self.recommended_count = 0
+        self.rejected_count = 0
+        self.failed_count = 0
+
+    def stats_snapshot(self) -> dict[str, int]:
+        pending = max(0, self.submitted_count - self.finished_count)
+        return {
+            "submitted": self.submitted_count,
+            "completed": self.finished_count,
+            "saved": self.completed_count,
+            "recommended": self.recommended_count,
+            "rejected": self.rejected_count,
+            "failed": self.failed_count,
+            "pending": pending,
+        }
 
     def submit(self, job: ItemAnalysisJob) -> None:
+        self.submitted_count += 1
         task = asyncio.create_task(self._process_with_limit(job))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -76,7 +96,30 @@ class ItemAnalysisDispatcher:
         record["ai_analysis"] = await self._build_analysis_result(job, record)
         if await self._saver(record, job.keyword):
             self.completed_count += 1
-        notify_analysis = dict(record["ai_analysis"])
+
+        ai_result = record["ai_analysis"] or {}
+        is_failed = derive_analysis_status(ai_result) == "failed"
+        is_rec = bool(ai_result.get("is_recommended")) and not is_failed
+        self.finished_count += 1
+        if is_failed:
+            self.failed_count += 1
+            verdict = "⚠ 分析失败"
+        elif is_rec:
+            self.recommended_count += 1
+            verdict = "✅ 推荐"
+        else:
+            self.rejected_count += 1
+            verdict = "➖ 不推荐"
+
+        title_short = str(item_data.get("商品标题") or "").replace("\n", " ").strip()[:28]
+        price_text = str(item_data.get("当前售价") or "").strip()
+        price_part = f" | {price_text}" if price_text else ""
+        log_time(
+            f"[AI进度 {self.finished_count}/{self.submitted_count}] {verdict}{price_part} | {title_short}"
+            f"（累计：推荐 {self.recommended_count} / 不推荐 {self.rejected_count} / 失败 {self.failed_count}）"
+        )
+
+        notify_analysis = dict(ai_result)
         price_drop = record.get("price_drop")
         if isinstance(price_drop, dict) and notify_analysis.get("is_recommended"):
             prefix = (
