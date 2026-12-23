@@ -10,6 +10,8 @@ from src.services.ai_request_compat import is_json_output_unsupported_error
 from src.services.ai_response_parser import parse_ai_response_json
 from src.services.exclude_keywords_service import (
     evaluate_candidate_keywords,
+    evaluate_include_whitelist,
+    evaluate_pre_filter,
     get_task_exclude_rule,
     match_exclude_keyword,
     save_task_exclude_rule,
@@ -123,6 +125,40 @@ def test_exclude_keywords_crud_matching_and_evaluation(db_path):
     assert evaluated[0]["safe_default"] is True
     assert evaluated[1]["recommended_hits"] == 1
     assert evaluated[1]["safe_default"] is False
+
+    # 白名单必含词：保存、读取、综合前置过滤与回测
+    saved_inc = save_task_exclude_rule(
+        "萨洛蒙XT6",
+        ["显卡"],
+        True,
+        db_path,
+        include_keywords=["萨洛蒙", "salomon", "跑鞋", "越野鞋", "徒步鞋", "鞋"],
+        include_enabled=True,
+    )
+    assert saved_inc["include_enabled"] is True
+    assert "萨洛蒙" in saved_inc["include_keywords"]
+
+    # 命中黑名单 -> 拦截；未命中白名单（车顶行李架/锂电池/吸尘器）-> 一次拦截；命中白名单 -> 放行
+    assert evaluate_pre_filter("技嘉1050显卡", saved_inc) == "命中排除词：显卡"
+    assert evaluate_pre_filter("凯迪拉克XT6车顶行李架", saved_inc) == "未命中任一必含词"
+    assert evaluate_pre_filter("XT60接口锂电池36V", saved_inc) == "未命中任一必含词"
+    assert evaluate_pre_filter("萨洛蒙 XT6 黑色 43码", saved_inc) is None
+    assert evaluate_pre_filter("全新越野鞋 XT6 42码", saved_inc) is None
+
+    # 关闭白名单后仅按黑名单拦截
+    saved_inc_off = save_task_exclude_rule("萨洛蒙XT6", ["显卡"], True, db_path, include_enabled=False)
+    assert evaluate_pre_filter("凯迪拉克XT6车顶行李架", saved_inc_off) is None
+
+    # 白名单回测：准确统计拦掉的跨品类杂物数和误伤数
+    wl_records = [
+        {"title": "凯迪拉克XT6车顶行李架", "text": "凯迪拉克XT6车顶行李架", "is_recommended": False},
+        {"title": "XT60锂电池", "text": "XT60锂电池", "is_recommended": False},
+        {"title": "萨洛蒙XT6黑色43码", "text": "萨洛蒙XT6黑色43码", "is_recommended": True},
+    ]
+    wl_eval = evaluate_include_whitelist(["萨洛蒙", "salomon", "鞋"], wl_records)
+    assert wl_eval["blocked_unrecommended"] == 2
+    assert wl_eval["missed_recommended"] == 0
+    assert wl_eval["safe_default"] is True
 
 
 def test_slim_product_payload_and_ai_stability_fixes():

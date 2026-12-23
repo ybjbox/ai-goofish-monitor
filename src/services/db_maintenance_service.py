@@ -18,8 +18,8 @@ from src.infrastructure.persistence.sqlite_connection import (
     sqlite_connection,
 )
 from src.services.exclude_keywords_service import (
+    evaluate_pre_filter,
     get_task_exclude_rule,
-    match_exclude_keyword,
     resolve_task_name_for_result_file,
 )
 from src.services.result_blacklist_service import normalize_blacklist_keywords
@@ -101,20 +101,41 @@ def preview_cleanup_by_exclude_keywords(
     filename: str,
     keywords: list[str] | None = None,
     db_path: str | None = None,
+    *,
+    include_keywords: list[str] | None = None,
+    include_enabled: bool | None = None,
+    exclude_enabled: bool | None = None,
 ) -> dict[str, Any]:
-    """扫描结果集中命中前置排除词的已入库商品，返回待确认预览清单（纯只读）。"""
+    """扫描结果集中命中排除词或未命中必含词的已入库商品，返回待确认预览清单（纯只读）。"""
     task_name = resolve_task_name_for_result_file(filename, db_path)
-    if keywords is None:
-        rule = get_task_exclude_rule(task_name, db_path)
-        effective_keywords = rule["keywords"]
-    else:
-        effective_keywords = normalize_blacklist_keywords(keywords)
+    saved_rule = get_task_exclude_rule(task_name, db_path)
+    effective_keywords = (
+        saved_rule["keywords"] if keywords is None else normalize_blacklist_keywords(keywords)
+    )
+    effective_include = (
+        saved_rule["include_keywords"]
+        if include_keywords is None
+        else normalize_blacklist_keywords(include_keywords)
+    )
+    effective_exclude_enabled = saved_rule["enabled"] if exclude_enabled is None else bool(exclude_enabled)
+    effective_include_enabled = (
+        saved_rule["include_enabled"] if include_enabled is None else bool(include_enabled)
+    )
+    eval_rule = {
+        "enabled": effective_exclude_enabled,
+        "keywords": effective_keywords,
+        "include_enabled": effective_include_enabled,
+        "include_keywords": effective_include,
+    }
 
-    if not effective_keywords:
+    if not (eval_rule["enabled"] and eval_rule["keywords"]) and not (
+        eval_rule["include_enabled"] and eval_rule["include_keywords"]
+    ):
         return {
             "filename": filename,
             "task_name": task_name,
-            "keywords_used": [],
+            "keywords_used": effective_keywords,
+            "include_keywords_used": effective_include,
             "total_matched": 0,
             "recommended_matched": 0,
             "items": [],
@@ -145,8 +166,8 @@ def preview_cleanup_by_exclude_keywords(
             desc = str(item_info.get("商品描述") or "").strip()
         except json.JSONDecodeError:
             pass
-        hit = match_exclude_keyword(f"{title} {desc}", effective_keywords)
-        if not hit:
+        block_reason = evaluate_pre_filter(f"{title} {desc}", eval_rule)
+        if not block_reason:
             continue
         is_rec = bool(row["is_recommended"])
         if is_rec:
@@ -161,7 +182,7 @@ def preview_cleanup_by_exclude_keywords(
                 "price_display": str(row["price_display"] or ""),
                 "crawl_time": str(row["crawl_time"] or ""),
                 "is_recommended": is_rec,
-                "reason_tag": f"命中排除词：{hit}",
+                "reason_tag": block_reason,
             }
         )
 
@@ -171,6 +192,7 @@ def preview_cleanup_by_exclude_keywords(
         "filename": filename,
         "task_name": task_name,
         "keywords_used": effective_keywords,
+        "include_keywords_used": effective_include,
         "total_matched": len(matched_items),
         "recommended_matched": rec_count,
         "items": matched_items,

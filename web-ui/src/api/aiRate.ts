@@ -39,7 +39,17 @@ export interface ExcludeKeywordsRule {
   task_name: string
   enabled: boolean
   keywords: string[]
+  include_enabled: boolean
+  include_keywords: string[]
   updated_at?: string | null
+}
+
+export interface IncludeWhitelistRecommendation {
+  keywords: string[]
+  blocked_unrecommended: number
+  missed_recommended: number
+  safe_default: boolean
+  sample_blocked_titles: string[]
 }
 
 export interface ExcludeKeywordSuggestion {
@@ -59,8 +69,11 @@ export interface ExcludeKeywordSuggestResponse {
   analyzed_count: number
   unrecommended_count: number
   recommended_count: number
+  remaining_unblocked_count?: number
   existing_keywords: string[]
+  existing_include_keywords?: string[]
   suggestions: ExcludeKeywordSuggestion[]
+  include_recommendation?: IncludeWhitelistRecommendation | null
   message?: string
 }
 
@@ -152,12 +165,21 @@ export const saveExcludeKeywords = (
   filename: string,
   keywords: string[],
   enabled: boolean,
+  options?: { includeKeywords?: string[]; includeEnabled?: boolean },
 ): Promise<ExcludeKeywordsRule> =>
-  http(`/api/results/${filename}/exclude-keywords`, json('PUT', { keywords, enabled }))
+  http(
+    `/api/results/${filename}/exclude-keywords`,
+    json('PUT', {
+      keywords,
+      enabled,
+      ...(options?.includeKeywords !== undefined ? { include_keywords: options.includeKeywords } : {}),
+      ...(options?.includeEnabled !== undefined ? { include_enabled: options.includeEnabled } : {}),
+    }),
+  )
 
 export const suggestExcludeKeywords = (
   filename: string,
-  maxItems = 150,
+  maxItems = 500,
 ): Promise<ExcludeKeywordSuggestResponse> =>
   http(`/api/results/${filename}/exclude-keywords/suggest?max_items=${maxItems}`, json('POST'))
 
@@ -217,11 +239,16 @@ export const compactDatabase = (): Promise<DbCompactResult> =>
 
 export const previewCleanupByExclude = (
   filename: string,
-  keywords?: string[],
+  payload?: {
+    keywords?: string[]
+    exclude_enabled?: boolean
+    include_keywords?: string[]
+    include_enabled?: boolean
+  },
 ): Promise<ExcludeCleanupPreviewResponse> =>
   http(
     `/api/results/${filename}/exclude-keywords/preview-cleanup`,
-    json('POST', keywords ? { keywords } : {}),
+    json('POST', payload ?? {}),
   )
 
 export const previewCleanupByAge = (payload: {

@@ -199,48 +199,66 @@ function handleDeleteClick() {
       </div>
     </CardContent>
 
-    <CardFooter class="px-4 py-3 bg-slate-50/30 border-t border-slate-100/60 flex items-center justify-between text-[10px]">
-      <div class="flex items-center gap-3 text-slate-400">
-        <div class="flex items-center gap-1">
-          <User class="w-3 h-3" />
-          <span class="truncate max-w-[60px]">{{ seller.卖家昵称 || info.卖家昵称 || t('results.card.anonymous') }}</span>
+    <CardFooter class="px-3.5 py-2.5 bg-slate-50/40 border-t border-slate-100/80 flex flex-col gap-2 text-xs">
+      <!-- 第 1 行：卖家与时间 -->
+      <div class="flex w-full items-center justify-between gap-2 text-[11px] text-slate-400">
+        <div class="flex min-w-0 items-center gap-1">
+          <User class="w-3 h-3 shrink-0" />
+          <span class="truncate">{{ seller.卖家昵称 || info.卖家昵称 || t('results.card.anonymous') }}</span>
         </div>
-        <div class="flex items-center gap-1">
-          <Clock class="w-3 h-3" />
+        <div class="flex shrink-0 items-center gap-1 whitespace-nowrap">
+          <Clock class="w-3 h-3 shrink-0" />
           <span>{{ crawlTime }}</span>
         </div>
       </div>
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="inline-flex items-center gap-0.5 text-slate-500 hover:text-blue-600 disabled:opacity-40"
-          :disabled="props.isReanalyzing"
-          title="重新调用 AI 分析该商品"
-          @click="emit('reanalyze-item', props.item)"
-        >
-          <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': props.isReanalyzing }" />
-          <span>{{ props.isReanalyzing ? '分析中' : '重分析' }}</span>
-        </button>
-        <button
-          type="button"
-          class="inline-flex items-center gap-0.5 transition-colors"
-          :class="confirmDelete ? 'rounded bg-red-600 px-1.5 py-0.5 text-white font-medium' : 'text-slate-400 hover:text-red-600'"
-          title="删除该条记录"
-          @click="handleDeleteClick"
-        >
-          <Trash2 v-if="!confirmDelete" class="w-3 h-3" />
-          <span>{{ confirmDelete ? '确认删?' : '删除' }}</span>
-        </button>
-        <button
-          type="button"
-          class="inline-flex items-center gap-0.5 text-primary font-bold hover:underline"
-          @click="emit('open-detail', props.item)"
-        >
-          详情
-        </button>
-        <a :href="info.商品链接" target="_blank" rel="noopener noreferrer" class="flex items-center gap-0.5 text-slate-400 hover:text-primary" title="去闲鱼打开原链接">
-          <ExternalLink class="w-3 h-3" />
-        </a>
+
+      <!-- 第 2 行：统一风格操作按钮栏（绝不竖排折行） -->
+      <div class="flex w-full items-center justify-between gap-1.5">
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="inline-flex h-6 items-center gap-1 whitespace-nowrap shrink-0 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-40"
+            :disabled="props.isReanalyzing"
+            title="重新调用 AI 分析该商品"
+            @click="emit('reanalyze-item', props.item)"
+          >
+            <RefreshCw class="w-3 h-3 shrink-0" :class="{ 'animate-spin': props.isReanalyzing }" />
+            <span>{{ props.isReanalyzing ? '分析中' : '重分析' }}</span>
+          </button>
+          <button
+            type="button"
+            class="inline-flex h-6 items-center gap-1 whitespace-nowrap shrink-0 rounded-md border px-2 text-[11px] font-medium transition-colors"
+            :class="
+              confirmDelete
+                ? 'border-red-600 bg-red-600 text-white hover:bg-red-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-600'
+            "
+            title="删除该条记录"
+            @click="handleDeleteClick"
+          >
+            <Trash2 v-if="!confirmDelete" class="w-3 h-3 shrink-0" />
+            <span>{{ confirmDelete ? '确认删?' : '删除' }}</span>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="inline-flex h-6 items-center whitespace-nowrap shrink-0 rounded-md border border-blue-200 bg-blue-50/80 px-2 text-[11px] font-medium text-blue-700 transition-colors hover:bg-blue-100"
+            @click="emit('open-detail', props.item)"
+          >
+            详情
+          </button>
+          <a
+            :href="info.商品链接"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-600"
+            title="去闲鱼打开原链接"
+          >
+            <ExternalLink class="w-3 h-3" />
+          </a>
+        </div>
       </div>
     </CardFooter>
   </Card>

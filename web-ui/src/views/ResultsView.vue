@@ -83,8 +83,8 @@ watch(selectedFile, async (file) => {
     getExcludeKeywords(file).catch(() => null),
   ])
   failedCount.value = fc
-  excludeKeywordsCount.value = rule?.keywords?.length ?? 0
-  excludeKeywordsEnabled.value = rule?.enabled ?? true
+  excludeKeywordsCount.value = (rule?.keywords?.length ?? 0) + (rule?.include_keywords?.length ?? 0)
+  excludeKeywordsEnabled.value = Boolean(rule?.enabled || rule?.include_enabled)
 }, { immediate: true })
 
 function handleStopReanalyze() {

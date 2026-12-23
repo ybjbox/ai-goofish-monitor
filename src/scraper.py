@@ -48,8 +48,8 @@ from src.rotation import RotationPool, load_state_files, parse_proxy_pool, Rotat
 from src.failure_guard import FailureGuard
 from src.services.account_strategy_service import resolve_account_runtime_plan
 from src.services.exclude_keywords_service import (
+    evaluate_pre_filter,
     get_task_exclude_rule,
-    match_exclude_keyword,
 )
 from src.services.price_drop_service import (
     evaluate_price_drop,
@@ -1054,13 +1054,14 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                 f"(-¥{price_drop_info.drop_amount} / -{price_drop_info.drop_percent}%)"
                             )
 
-                        # 前置排除词第一关：列表标题命中直接跳过（不打开详情页、不下图片、不调 AI）
+                        # 前置过滤第一关：排除词命中或未命中必含词直接跳过（不打开详情页、不下图片、不调 AI）
                         exclude_rule = get_task_exclude_rule(task_config.get("task_name", ""))
-                        exclude_kws = exclude_rule["keywords"] if exclude_rule.get("enabled") else []
-                        hit_title_kw = match_exclude_keyword(item_data.get("商品标题", ""), exclude_kws)
-                        if hit_title_kw:
+                        pre_block_reason = evaluate_pre_filter(
+                            item_data.get("商品标题", ""), exclude_rule
+                        )
+                        if pre_block_reason:
                             log_time(
-                                f"[页内进度 {i}/{total_items_on_page}] [前置排除-标题] 跳过 '{item_data['商品标题'][:24]}...' (命中: {hit_title_kw})"
+                                f"[页内进度 {i}/{total_items_on_page}] [前置过滤-标题] 跳过 '{item_data['商品标题'][:24]}...' ({pre_block_reason})"
                             )
                             processed_links.add(unique_key)
                             continue
@@ -1157,16 +1158,16 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                 )
                                 # ...[此处可添加更多从详情页解析出的商品信息]...
 
-                                # 前置排除词第二关：详情正文命中直接跳过（不采卖家、不下图片、不调 AI）
+                                # 前置过滤第二关：详情正文命中排除词或未命中必含词直接跳过
                                 detail_desc = str(await safe_get(item_do, "desc", default="") or "")
                                 if detail_desc:
                                     item_data["商品描述"] = detail_desc
-                                hit_detail_kw = match_exclude_keyword(
-                                    f"{item_data.get('商品标题', '')} {detail_desc}", exclude_kws
+                                detail_block_reason = evaluate_pre_filter(
+                                    f"{item_data.get('商品标题', '')} {detail_desc}", exclude_rule
                                 )
-                                if hit_detail_kw:
+                                if detail_block_reason:
                                     log_time(
-                                        f"[页内进度 {i}/{total_items_on_page}] [前置排除-详情] 跳过 '{item_data['商品标题'][:24]}...' (命中: {hit_detail_kw})"
+                                        f"[页内进度 {i}/{total_items_on_page}] [前置过滤-详情] 跳过 '{item_data['商品标题'][:24]}...' ({detail_block_reason})"
                                     )
                                     processed_links.add(unique_key)
                                     continue

@@ -16,6 +16,7 @@ import {
   suggestExcludeKeywords,
   type CleanupPreviewItem,
   type ExcludeKeywordSuggestion,
+  type IncludeWhitelistRecommendation,
 } from '@/api/aiRate'
 import CleanupPreviewList from '@/components/common/CleanupPreviewList.vue'
 
@@ -38,28 +39,37 @@ const cleaningOld = ref(false)
 const taskName = ref('')
 const enabled = ref(true)
 const keywordsText = ref('')
+const includeEnabled = ref(false)
+const includeKeywordsText = ref('')
 const suggestions = ref<ExcludeKeywordSuggestion[]>([])
 const selectedSuggestions = ref<string[]>([])
+const includeRecommendation = ref<IncludeWhitelistRecommendation | null>(null)
 const suggestSummary = ref('')
 const cleanupPreviewItems = ref<CleanupPreviewItem[] | null>(null)
 const cleanupTotalMatched = ref(0)
 
-const parsedKeywords = computed(() =>
-  Array.from(
+function splitKeywords(text: string): string[] {
+  return Array.from(
     new Set(
-      keywordsText.value
+      text
         .split(/[\n,，]+/)
         .map((s) => s.trim())
         .filter(Boolean),
     ),
-  ),
-)
+  )
+}
+
+const parsedKeywords = computed(() => splitKeywords(keywordsText.value))
+const parsedIncludeKeywords = computed(() => splitKeywords(includeKeywordsText.value))
+const activeRuleCount = computed(() => parsedKeywords.value.length + parsedIncludeKeywords.value.length)
+const anyFilterEnabled = computed(() => enabled.value || includeEnabled.value)
 
 async function loadRule() {
   if (!props.filename) return
   loading.value = true
   suggestions.value = []
   selectedSuggestions.value = []
+  includeRecommendation.value = null
   suggestSummary.value = ''
   cleanupPreviewItems.value = null
   cleanupTotalMatched.value = 0
@@ -68,9 +78,11 @@ async function loadRule() {
     taskName.value = rule.task_name
     enabled.value = rule.enabled
     keywordsText.value = (rule.keywords || []).join('\n')
-    emit('updated', rule.keywords.length, rule.enabled)
+    includeEnabled.value = Boolean(rule.include_enabled)
+    includeKeywordsText.value = (rule.include_keywords || []).join('\n')
+    emit('updated', rule.keywords.length + (rule.include_keywords?.length ?? 0), rule.enabled || Boolean(rule.include_enabled))
   } catch (e: any) {
-    toast({ title: '加载前置排除词失败', description: e.message, variant: 'destructive' })
+    toast({ title: '加载前置过滤规则失败', description: e.message, variant: 'destructive' })
   } finally {
     loading.value = false
   }
@@ -94,13 +106,12 @@ async function handleSuggest() {
   suggesting.value = true
   suggestions.value = []
   selectedSuggestions.value = []
+  includeRecommendation.value = null
   suggestSummary.value = ''
-  cleanupPreviewItems.value = null
-  cleanupTotalMatched.value = 0
   try {
-    const res = await suggestExcludeKeywords(props.filename, 150)
+    const res = await suggestExcludeKeywords(props.filename, 500)
     suggestions.value = res.suggestions || []
-    // 默认仅勾选「零误伤」的安全推荐词
+    includeRecommendation.value = res.include_recommendation || null
     selectedSuggestions.value = suggestions.value
       .filter((s) => s.safe_default)
       .map((s) => s.keyword)
@@ -108,15 +119,24 @@ async function handleSuggest() {
       suggestSummary.value = res.message
     } else {
       suggestSummary.value =
-        `已由 ${res.model_used || 'AI'} 复盘最近 ${res.analyzed_count} 条结果` +
+        `已由 ${res.model_used || 'AI'} 全库复盘 ${res.analyzed_count} 条结果` +
         `（含 ${res.unrecommended_count} 条未推荐、${res.recommended_count} 条已推荐），` +
-        `共筛选出 ${suggestions.value.length} 个有效排除词。`
+        `提炼出 ${suggestions.value.length} 个通杀排除词` +
+        (includeRecommendation.value?.keywords?.length ? ' + 1 组推荐必含词白名单。' : '。')
     }
   } catch (e: any) {
     toast({ title: 'AI 分析推荐失败', description: e.message, variant: 'destructive' })
   } finally {
     suggesting.value = false
   }
+}
+
+async function handleApplyIncludeRecommendation() {
+  if (!includeRecommendation.value?.keywords?.length) return
+  const merged = Array.from(new Set([...parsedIncludeKeywords.value, ...includeRecommendation.value.keywords]))
+  includeKeywordsText.value = merged.join('\n')
+  includeEnabled.value = true
+  await handleSave('已启用并保存推荐的必含词白名单')
 }
 
 async function handleApplySuggestions() {
@@ -128,17 +148,27 @@ async function handleApplySuggestions() {
   selectedSuggestions.value = []
 }
 
-async function handleSave(okMsg = '前置排除词已保存') {
+async function handleSave(okMsg = '前置过滤规则已保存') {
   if (!props.filename) return
   saving.value = true
   try {
-    const saved = await saveExcludeKeywords(props.filename, parsedKeywords.value, enabled.value)
+    const saved = await saveExcludeKeywords(
+      props.filename,
+      parsedKeywords.value,
+      enabled.value,
+      {
+        includeKeywords: parsedIncludeKeywords.value,
+        includeEnabled: includeEnabled.value,
+      },
+    )
     keywordsText.value = saved.keywords.join('\n')
     enabled.value = saved.enabled
-    emit('updated', saved.keywords.length, saved.enabled)
+    includeKeywordsText.value = (saved.include_keywords || []).join('\n')
+    includeEnabled.value = Boolean(saved.include_enabled)
+    emit('updated', activeRuleCount.value, anyFilterEnabled.value)
     toast({ title: okMsg })
   } catch (e: any) {
-    toast({ title: '保存前置排除词失败', description: e.message, variant: 'destructive' })
+    toast({ title: '保存前置过滤规则失败', description: e.message, variant: 'destructive' })
   } finally {
     saving.value = false
   }
@@ -146,17 +176,24 @@ async function handleSave(okMsg = '前置排除词已保存') {
 
 async function handleScanOldMatches() {
   if (!props.filename) return
-  if (!parsedKeywords.value.length) {
-    toast({ title: '请先添加至少一个排除词再扫描', variant: 'destructive' })
+  const hasExclude = enabled.value && parsedKeywords.value.length > 0
+  const hasInclude = includeEnabled.value && parsedIncludeKeywords.value.length > 0
+  if (!hasExclude && !hasInclude) {
+    toast({ title: '请先启用并填写至少一个排除词或必含词再扫描', variant: 'destructive' })
     return
   }
   scanningOld.value = true
   try {
-    const res = await previewCleanupByExclude(props.filename, parsedKeywords.value)
+    const res = await previewCleanupByExclude(props.filename, {
+      keywords: parsedKeywords.value,
+      exclude_enabled: enabled.value,
+      include_keywords: parsedIncludeKeywords.value,
+      include_enabled: includeEnabled.value,
+    })
     cleanupPreviewItems.value = res.items
     cleanupTotalMatched.value = res.total_matched
     if (!res.items.length) {
-      toast({ title: '库中没有命中当前排除词的历史商品' })
+      toast({ title: '库中没有命中的可清理历史商品' })
     }
   } catch (e: any) {
     toast({ title: '扫描历史记录失败', description: e.message, variant: 'destructive' })
@@ -187,33 +224,24 @@ async function handleConfirmCleanup(rowIds: number[], compactAfter: boolean) {
 
 <template>
   <Dialog :open="open" @update:open="(val: boolean) => emit('update:open', val)">
-    <DialogContent class="flex flex-col w-[calc(100vw-2rem)] sm:max-w-[720px] max-h-[88vh] overflow-y-auto overflow-x-hidden">
+    <DialogContent class="flex flex-col w-[calc(100vw-2rem)] sm:max-w-[740px] max-h-[88vh] overflow-y-auto overflow-x-hidden">
       <DialogHeader class="min-w-0 pr-6">
-        <DialogTitle class="break-words">前置排除词管理{{ taskName ? `（${taskName}）` : '' }}</DialogTitle>
+        <DialogTitle class="break-words">前置过滤管理（必含词 + 排除词）{{ taskName ? ` · ${taskName}` : '' }}</DialogTitle>
         <DialogDescription class="break-words">
-          爬虫抓取时命中排除词将直接跳过——不打开详情页、不下图片、不消耗 AI 次数。可先正常抓一批数据后，让 AI 自动复盘推荐。
+          爬虫抓取前先用规则把跨品类杂物秒掉——不打开详情页、不下图片、不花 AI 次数。支持「白名单必含词（一网打尽杂物）」+「黑名单排除词」。
         </DialogDescription>
       </DialogHeader>
 
       <div v-if="loading" class="py-6 text-center text-sm text-gray-500">加载中…</div>
 
       <div v-else class="min-w-0 space-y-4">
-        <!-- 启用开关 -->
-        <div class="flex items-center justify-between gap-3 rounded-lg border bg-slate-50/70 px-3.5 py-2.5">
-          <div class="min-w-0 flex-1">
-            <Label class="text-sm font-medium">启用该任务前置排除词拦截</Label>
-            <p class="text-xs text-gray-500">关闭后将保留词表，但抓取时不做前置跳过</p>
-          </div>
-          <Switch class="shrink-0" :model-value="enabled" @update:model-value="(v: boolean) => (enabled = Boolean(v))" />
-        </div>
-
-        <!-- 区块 A：AI 自动复盘推荐 -->
+        <!-- 区块 A：AI 全库复盘推荐（同时推荐必含词白名单 + 通杀排除词根） -->
         <div class="min-w-0 space-y-3 rounded-lg border border-blue-100 bg-blue-50/40 p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="min-w-0 flex-1">
-              <div class="text-sm font-medium text-blue-950">AI 自动分析历史结果并推荐排除词</div>
+              <div class="text-sm font-medium text-blue-950">✨ AI 一键全库分析（最多 500 条）</div>
               <div class="text-xs text-blue-800/80 break-words">
-                仅消耗 1 次纯文本模型调用，本地精确验算每个词能拦几条垃圾、会不会误伤已推荐好商品
+                1 次纯文本调用同时推荐「必含词白名单」和「最短通杀排除词根」，并本地验算是否误伤已推荐好商品
               </div>
             </div>
             <Button size="sm" class="shrink-0" :disabled="suggesting || saving" @click="handleSuggest">
@@ -223,8 +251,39 @@ async function handleConfirmCleanup(rowIds: number[], compactAfter: boolean) {
 
           <p v-if="suggestSummary" class="text-xs text-blue-900 break-words">{{ suggestSummary }}</p>
 
+          <!-- AI 推荐的必含词白名单 -->
+          <div
+            v-if="includeRecommendation?.keywords?.length"
+            class="min-w-0 space-y-2 rounded-md border border-emerald-200 bg-emerald-50/60 p-3 text-xs"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="font-semibold text-emerald-900">
+                🎯 推荐必含词白名单（一次拦掉 {{ includeRecommendation.blocked_unrecommended }} 条跨品类杂物）
+              </div>
+              <Button size="sm" class="h-7 px-2.5 text-xs" :disabled="saving" @click="handleApplyIncludeRecommendation">
+                一键启用此白名单
+              </Button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <span
+                v-for="kw in includeRecommendation.keywords"
+                :key="kw"
+                class="rounded bg-white px-2 py-0.5 font-medium text-emerald-800 border border-emerald-200"
+              >
+                {{ kw }}
+              </span>
+            </div>
+            <div v-if="includeRecommendation.missed_recommended > 0" class="font-medium text-red-700">
+              ⚠ 注意：该白名单会过滤掉 {{ includeRecommendation.missed_recommended }} 条已推荐商品，启用前请检查补充词根。
+            </div>
+            <div v-if="includeRecommendation.sample_blocked_titles.length" class="line-clamp-2 break-all text-emerald-800/80">
+              可拦截示例：{{ includeRecommendation.sample_blocked_titles.join(' ｜ ') }}
+            </div>
+          </div>
+
+          <!-- AI 推荐的通杀排除词清单 -->
           <div v-if="suggestions.length" class="min-w-0 space-y-2">
-            <div class="max-h-[260px] space-y-2 overflow-y-auto overflow-x-hidden pr-1">
+            <div class="max-h-[240px] space-y-2 overflow-y-auto overflow-x-hidden pr-1">
               <label
                 v-for="item in suggestions"
                 :key="item.keyword"
@@ -268,38 +327,69 @@ async function handleConfirmCleanup(rowIds: number[], compactAfter: boolean) {
                 :disabled="!selectedSuggestions.length || saving"
                 @click="handleApplySuggestions"
               >
-                一键加入已勾选 ({{ selectedSuggestions.length }})
+                一键加入已勾选排除词 ({{ selectedSuggestions.length }})
               </Button>
             </div>
           </div>
         </div>
 
-        <!-- 区块 B：当前已配置排除词 -->
-        <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <Label class="text-sm font-medium">当前生效排除词（共 {{ parsedKeywords.length }} 个）</Label>
-            <span class="text-xs text-gray-500">每行一个或逗号分隔，支持 re:正则</span>
+        <!-- 区块 B：白名单必含词（一招治本） + 黑名单排除词 -->
+        <div class="grid min-w-0 gap-4 md:grid-cols-2">
+          <!-- 白名单必含词 -->
+          <div class="min-w-0 space-y-2 rounded-lg border p-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <Label class="text-sm font-semibold text-emerald-900">必含词白名单（{{ parsedIncludeKeywords.length }}）</Label>
+                <p class="text-[11px] text-gray-500">开启后必须命中至少 1 个词才保留，彻底拦死跨品类杂物</p>
+              </div>
+              <Switch
+                class="shrink-0"
+                :model-value="includeEnabled"
+                @update:model-value="(v: boolean) => (includeEnabled = Boolean(v))"
+              />
+            </div>
+            <Textarea
+              v-model="includeKeywordsText"
+              rows="5"
+              placeholder="每行一个或逗号分隔，如：&#10;萨洛蒙&#10;salomon&#10;鞋&#10;码"
+            />
           </div>
-          <Textarea
-            v-model="keywordsText"
-            rows="5"
-            placeholder="例如：&#10;显卡&#10;鱼竿&#10;36码&#10;樱花粉"
-          />
+
+          <!-- 黑名单排除词 -->
+          <div class="min-w-0 space-y-2 rounded-lg border p-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <Label class="text-sm font-semibold text-rose-900">排除词黑名单（{{ parsedKeywords.length }}）</Label>
+                <p class="text-[11px] text-gray-500">开启后命中任意 1 个词直接跳过（支持 re:正则）</p>
+              </div>
+              <Switch
+                class="shrink-0"
+                :model-value="enabled"
+                @update:model-value="(v: boolean) => (enabled = Boolean(v))"
+              />
+            </div>
+            <Textarea
+              v-model="keywordsText"
+              rows="5"
+              placeholder="每行一个或逗号分隔，如：&#10;显卡&#10;车顶&#10;手机壳&#10;莆田"
+            />
+          </div>
         </div>
 
-        <!-- 区块 C：清理库中已命中的老垃圾（先列表预览并支持逐条剔除保留） -->
-        <div class="space-y-2.5 rounded-lg border bg-slate-50/70 p-3.5">
+        <!-- 区块 C：按当前规则扫描清理已入库老垃圾（支持单个剔除保留） -->
+        <div class="min-w-0 space-y-2.5 rounded-lg border bg-slate-50/70 p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-gray-900">清理已入库的老垃圾商品</div>
-              <div class="text-xs text-gray-500">
-                按上方排除词扫描以前抓进库里的老记录，列出明细供你逐条剔除/确认后再删除
+              <div class="text-xs text-gray-500 break-words">
+                按上方已启用的必含词/排除词扫描历史记录，列出明细供你逐条点「保留」剔除后再删除
               </div>
             </div>
             <Button
               variant="outline"
               size="sm"
-              :disabled="scanningOld || cleaningOld || !parsedKeywords.length"
+              class="shrink-0"
+              :disabled="scanningOld || cleaningOld || (!parsedKeywords.length && !parsedIncludeKeywords.length)"
               @click="handleScanOldMatches"
             >
               {{ scanningOld ? '扫描中…' : '🔍 扫描命中老记录' }}
@@ -320,7 +410,7 @@ async function handleConfirmCleanup(rowIds: number[], compactAfter: boolean) {
       <DialogFooter>
         <Button variant="outline" @click="emit('update:open', false)">关闭</Button>
         <Button :disabled="saving || loading" @click="handleSave()">
-          {{ saving ? '保存中…' : '保存排除词' }}
+          {{ saving ? '保存中…' : '保存过滤规则' }}
         </Button>
       </DialogFooter>
     </DialogContent>

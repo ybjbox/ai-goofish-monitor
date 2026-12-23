@@ -72,6 +72,19 @@ def test_exclude_preview_selective_delete_and_compact(stage2_db):
     assert preview["total_matched"] == 3
     assert preview["recommended_matched"] == 0
 
+    # 白名单模式扫描：不写任何排除词，仅靠必含词也能一次拦掉所有非萨洛蒙/非鞋类杂物
+    wl_preview = preview_cleanup_by_exclude_keywords(
+        "xt6.jsonl",
+        keywords=[],
+        exclude_enabled=False,
+        include_keywords=["萨洛蒙", "salomon", "鞋"],
+        include_enabled=True,
+        db_path=stage2_db,
+    )
+    assert {it["item_id"] for it in wl_preview["items"]} == {"item-1", "item-2"}
+    assert wl_preview["recommended_matched"] == 0
+    assert all(it["reason_tag"] == "未命中任一必含词" for it in wl_preview["items"])
+
     # 模拟用户在预览清单中剔除不想删的单个商品（保留 item-4），仅删除其余 2 条精确 ID
     ids_to_delete = [it["row_id"] for it in preview["items"] if it["item_id"] != "item-4"]
     assert len(ids_to_delete) == 2
