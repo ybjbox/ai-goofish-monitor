@@ -47,6 +47,10 @@ from src.utils import (
 from src.rotation import RotationPool, load_state_files, parse_proxy_pool, RotationItem
 from src.failure_guard import FailureGuard
 from src.services.account_strategy_service import resolve_account_runtime_plan
+from src.services.exclude_keywords_service import (
+    get_task_exclude_rule,
+    match_exclude_keyword,
+)
 from src.infrastructure.persistence.storage_names import build_result_filename
 from src.services.item_analysis_dispatcher import (
     ItemAnalysisDispatcher,
@@ -1028,6 +1032,17 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                             )
                             continue
 
+                        # 前置排除词第一关：列表标题命中直接跳过（不打开详情页、不下图片、不调 AI）
+                        exclude_rule = get_task_exclude_rule(task_config.get("task_name", ""))
+                        exclude_kws = exclude_rule["keywords"] if exclude_rule.get("enabled") else []
+                        hit_title_kw = match_exclude_keyword(item_data.get("商品标题", ""), exclude_kws)
+                        if hit_title_kw:
+                            log_time(
+                                f"[页内进度 {i}/{total_items_on_page}] [前置排除-标题] 跳过 '{item_data['商品标题'][:24]}...' (命中: {hit_title_kw})"
+                            )
+                            processed_links.add(unique_key)
+                            continue
+
                         log_time(
                             f"[页内进度 {i}/{total_items_on_page}] 发现新商品，获取详情: {item_data['商品标题'][:30]}..."
                         )
@@ -1119,6 +1134,18 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                     item_do, "browseCnt", default="-"
                                 )
                                 # ...[此处可添加更多从详情页解析出的商品信息]...
+
+                                # 前置排除词第二关：详情正文命中直接跳过（不采卖家、不下图片、不调 AI）
+                                detail_desc = str(await safe_get(item_do, "desc", default="") or "")
+                                hit_detail_kw = match_exclude_keyword(
+                                    f"{item_data.get('商品标题', '')} {detail_desc}", exclude_kws
+                                )
+                                if hit_detail_kw:
+                                    log_time(
+                                        f"[页内进度 {i}/{total_items_on_page}] [前置排除-详情] 跳过 '{item_data['商品标题'][:24]}...' (命中: {hit_detail_kw})"
+                                    )
+                                    processed_links.add(unique_key)
+                                    continue
 
                                 user_id = await safe_get(seller_do, "sellerId")
 

@@ -22,7 +22,43 @@ export interface RateSettings {
   queue_timeout_seconds: number
   active_preset_id: number | null
   fallback_to_env?: boolean
+  slim_ai_payload?: boolean
+  task_queue_enabled?: boolean
+  max_concurrent_tasks?: number
+  task_cooldown_min_seconds?: number
+  task_cooldown_max_seconds?: number
+  cron_jitter_seconds?: number
   today_count?: number
+}
+
+export interface ExcludeKeywordsRule {
+  filename: string
+  task_name: string
+  enabled: boolean
+  keywords: string[]
+  updated_at?: string | null
+}
+
+export interface ExcludeKeywordSuggestion {
+  keyword: string
+  reason: string
+  category: string
+  unrecommended_hits: number
+  recommended_hits: number
+  safe_default: boolean
+  sample_titles: string[]
+}
+
+export interface ExcludeKeywordSuggestResponse {
+  filename: string
+  task_name: string
+  model_used?: string
+  analyzed_count: number
+  unrecommended_count: number
+  recommended_count: number
+  existing_keywords: string[]
+  suggestions: ExcludeKeywordSuggestion[]
+  message?: string
 }
 
 export interface ReanalyzeResult {
@@ -105,3 +141,19 @@ export const getFailedCount = async (filename: string): Promise<number> =>
   (await http(`/api/results/${filename}/failed-count`)).failed_count
 export const reanalyzeFailed = (filename: string, limit = 20): Promise<ReanalyzeResult> =>
   http(`/api/results/${filename}/reanalyze?limit=${limit}`, json('POST'))
+
+export const getExcludeKeywords = (filename: string): Promise<ExcludeKeywordsRule> =>
+  http(`/api/results/${filename}/exclude-keywords`)
+
+export const saveExcludeKeywords = (
+  filename: string,
+  keywords: string[],
+  enabled: boolean,
+): Promise<ExcludeKeywordsRule> =>
+  http(`/api/results/${filename}/exclude-keywords`, json('PUT', { keywords, enabled }))
+
+export const suggestExcludeKeywords = (
+  filename: string,
+  maxItems = 150,
+): Promise<ExcludeKeywordSuggestResponse> =>
+  http(`/api/results/${filename}/exclude-keywords/suggest?max_items=${maxItems}`, json('POST'))

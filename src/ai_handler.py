@@ -377,6 +377,7 @@ async def get_ai_analysis(product_data, image_paths=None, prompt_text=""):
         validate_response_fn=validate_ai_response_format,
         debug_summary_fn=_build_debug_request_summary,
         client_factory=_client_for_candidate,
+        product_data=product_data,
     )
 
 

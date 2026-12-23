@@ -103,16 +103,23 @@ def _extract_first_json_value(
 ):
     decoder = json.JSONDecoder()
     last_error: json.JSONDecodeError | None = None
+    first_non_dict_value = None
 
     for start_index, char in enumerate(content):
         if char not in "{[":
             continue
         try:
             parsed, _ = decoder.raw_decode(content[start_index:])
-            return parsed
+            # 跳过正文里类似 [1] 的引用标号，优先返回真正的 JSON 对象
+            if isinstance(parsed, dict):
+                return parsed
+            if first_non_dict_value is None:
+                first_non_dict_value = parsed
         except json.JSONDecodeError as exc:
             last_error = exc
 
+    if first_non_dict_value is not None:
+        return first_non_dict_value
     if last_error is not None:
         raise last_error
     raise fallback_error

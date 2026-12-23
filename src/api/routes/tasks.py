@@ -62,7 +62,14 @@ async def get_tasks(
 ):
     """获取所有任务"""
     tasks = await service.get_all_tasks()
-    return serialize_tasks(tasks, scheduler_service)
+    items = serialize_tasks(tasks, scheduler_service)
+    proc = getattr(scheduler_service, "process_service", None)
+    if proc is not None and hasattr(proc, "queue_position"):
+        for item in items:
+            pos = proc.queue_position(item["id"])
+            item["is_queued"] = pos is not None
+            item["queue_position"] = pos
+    return items
 @router.get("/{task_id}", response_model=dict)
 async def get_task(
     task_id: int,
@@ -266,6 +273,9 @@ async def start_task(
     success = await process_service.start_task(task_id, task.task_name)
     if not success:
         raise HTTPException(status_code=500, detail="启动任务失败")
+    pos = process_service.queue_position(task_id) if hasattr(process_service, "queue_position") else None
+    if pos is not None:
+        return {"message": f"任务 '{task.task_name}' 已加入运行队列（当前第 {pos} 位）", "queued": True, "queue_position": pos}
     return {"message": f"任务 '{task.task_name}' 已启动"}
 @router.post("/stop/{task_id}", response_model=dict)
 async def stop_task(

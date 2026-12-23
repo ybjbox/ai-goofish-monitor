@@ -7,6 +7,7 @@ AI 多模型调度 + 全局限速 + 指数退避执行器（fork 独立模块）
 from __future__ import annotations
 
 import asyncio
+import copy
 import ipaddress
 import json
 import os
@@ -15,6 +16,64 @@ from collections import OrderedDict
 from urllib.parse import urlparse
 
 import httpx
+
+ANALYSIS_MAX_OUTPUT_TOKENS = 8192
+_SLIM_ITEM_DROP_KEYS = {
+    "商品图片列表",
+    "商品主图链接",
+    "商品链接",
+    "imageUrls",
+    "picUrl",
+}
+_SLIM_SELLER_DROP_KEYS = {
+    "头像",
+    "卖家头像",
+    "avatar",
+    "headImg",
+    "bgImg",
+    "商品链接",
+    "商品主图链接",
+    "商品图片列表",
+    "图片",
+    "图片列表",
+    "picUrl",
+    "imageUrl",
+    "imageUrls",
+    "itemId",
+    "商品ID",
+    "commentId",
+    "评价ID",
+    "userId",
+}
+
+
+def _strip_keys_recursive(obj, drop_keys: set[str]):
+    if isinstance(obj, dict):
+        return {
+            k: _strip_keys_recursive(v, drop_keys)
+            for k, v in obj.items()
+            if k not in drop_keys
+        }
+    if isinstance(obj, list):
+        return [_strip_keys_recursive(item, drop_keys) for item in obj]
+    return obj
+
+
+def slim_product_payload(product_data: dict) -> str:
+    """
+    AI 请求数据瘦身（可开关）：
+    去掉卖家头像/评价图 URL/历史商品链接/图片 URL 列表与多余空白缩进，
+    100% 保留商品标题、描述、价格、卖家文字信息与评价正文。
+    """
+    cloned = copy.deepcopy(product_data) if isinstance(product_data, dict) else {}
+    if isinstance(cloned.get("商品信息"), dict):
+        cloned["商品信息"] = {
+            k: v for k, v in cloned["商品信息"].items() if k not in _SLIM_ITEM_DROP_KEYS
+        }
+    for key in ("卖家信息", "卖家评价", "卖家在售商品"):
+        if key in cloned:
+            cloned[key] = _strip_keys_recursive(cloned[key], _SLIM_SELLER_DROP_KEYS)
+    return json.dumps(cloned, ensure_ascii=False, separators=(",", ":"))
 
 from src.infrastructure.external.ai_client import _sanitize_no_proxy_env
 from src.services import ai_rate_store as store
@@ -158,6 +217,7 @@ async def execute_ai_analysis(
     validate_response_fn,
     debug_summary_fn,
     client_factory=None,
+    product_data: dict | None = None,
 ):
     """执行带限速、退避和多模型切换的 AI 商品分析。"""
     candidates = build_execution_candidates(default_client, default_model)
@@ -168,6 +228,12 @@ async def execute_ai_analysis(
         return None
 
     limiter = get_rate_limiter()
+    global_settings = store.get_settings()
+    effective_product_json = (
+        slim_product_payload(product_data)
+        if product_data is not None and global_settings.get("slim_ai_payload", True)
+        else product_details_json
+    )
     last_error: Exception | None = None
 
     for candidate_index, candidate in enumerate(candidates):
@@ -181,7 +247,7 @@ async def execute_ai_analysis(
             )
 
         candidate_text = build_analysis_text_prompt(
-            product_details_json,
+            effective_product_json,
             system_prompt,
             include_images=bool(candidate_images),
         )
@@ -212,7 +278,7 @@ async def execute_ai_analysis(
                     model=candidate.model,
                     messages=messages,
                     temperature=current_temperature,
-                    max_output_tokens=4000,
+                    max_output_tokens=ANALYSIS_MAX_OUTPUT_TOKENS,
                     enable_json_output=use_response_format,
                 )
                 if not use_temperature:

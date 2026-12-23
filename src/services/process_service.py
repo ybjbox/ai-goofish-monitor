@@ -15,6 +15,7 @@ from src.ai_handler import send_ntfy_notification
 from src.config import STATE_FILE
 from src.failure_guard import FailureGuard
 from src.infrastructure.persistence.sqlite_task_repository import find_task_by_name_sync
+from src.services.task_queue_service import TaskQueueCoordinator
 from src.utils import build_task_log_path
 
 STOP_TIMEOUT_SECONDS = 20
@@ -34,6 +35,21 @@ class ProcessService:
         self.failure_guard = FailureGuard()
         self._on_started: LifecycleHook | None = None
         self._on_stopped: LifecycleHook | None = None
+        self.queue = TaskQueueCoordinator(
+            is_running_fn=self.is_running,
+            running_count_fn=self.running_count,
+            start_now_fn=self._start_task_immediately,
+            resolve_cookie_fn=self._resolve_cookie_path,
+        )
+
+    def running_count(self) -> int:
+        return sum(1 for proc in self.processes.values() if proc is not None and proc.returncode is None)
+
+    def is_queued(self, task_id: int) -> bool:
+        return self.queue.is_queued(task_id)
+
+    def queue_position(self, task_id: int) -> int | None:
+        return self.queue.queue_position(task_id)
 
     def set_lifecycle_hooks(
         self,
@@ -131,7 +147,12 @@ class ProcessService:
         self.exit_watchers[task_id] = asyncio.create_task(self._watch_process_exit(process))
 
     async def start_task(self, task_id: int, task_name: str) -> bool:
-        """启动任务进程"""
+        """启动任务进程（开启多任务排队时按全局并发上限自动排队串行）。"""
+        await self._drain_finished_process(task_id)
+        return await self.queue.submit(task_id, task_name)
+
+    async def _start_task_immediately(self, task_id: int, task_name: str) -> bool:
+        """立即拉起爬虫子进程（由队列协调器调用或在关闭排队时直通）。"""
         await self._drain_finished_process(task_id)
         if self.is_running(task_id):
             print(f"任务 '{task_name}' (ID: {task_id}) 已在运行中")
@@ -188,8 +209,11 @@ class ProcessService:
         task_id = self._find_task_id_by_process(process)
         if task_id is None:
             return
+        task_name = self.task_names.get(task_id, f"task_{task_id}")
+        log_path = self.log_paths.get(task_id)
         self._cleanup_runtime(task_id, process)
         await self._invoke_hook(self._on_stopped, task_id)
+        self.queue.on_task_finished(task_name, log_path)
 
     def _find_task_id_by_process(self, process: asyncio.subprocess.Process) -> int | None:
         for task_id, current_process in self.processes.items():
@@ -227,7 +251,10 @@ class ProcessService:
             print(f"写入任务终止标记失败: {exc}")
 
     async def stop_task(self, task_id: int) -> bool:
-        """停止任务进程"""
+        """停止任务进程（若正在排队则移出队列）"""
+        if self.queue.cancel_queued(task_id):
+            print(f"任务 ID {task_id} 已从等待队列移除")
+            return True
         await self._drain_finished_process(task_id)
         process = self.processes.get(task_id)
         if process is None:
@@ -290,6 +317,7 @@ class ProcessService:
         self.log_handles = self._reindex_mapping(self.log_handles, deleted_task_id)
         self.task_names = self._reindex_mapping(self.task_names, deleted_task_id)
         self.exit_watchers = self._reindex_mapping(self.exit_watchers, deleted_task_id)
+        self.queue.reindex_after_delete(deleted_task_id)
 
     def _reindex_mapping(self, mapping: Dict[int, object], deleted_task_id: int) -> Dict[int, object]:
         reindexed: Dict[int, object] = {}
@@ -301,7 +329,8 @@ class ProcessService:
         return reindexed
 
     async def stop_all(self) -> None:
-        """停止所有任务进程"""
+        """停止所有任务进程并清空排队队列"""
+        self.queue.clear()
         task_ids = list(self.processes.keys())
         for task_id in task_ids:
             await self.stop_task(task_id)

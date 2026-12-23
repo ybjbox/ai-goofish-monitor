@@ -563,7 +563,7 @@ async function moveModel(index: number, delta: number) {
         </div>
       </CardHeader>
 
-      <CardContent v-if="settings">
+      <CardContent v-if="settings" class="space-y-4">
         <div class="grid gap-3 md:grid-cols-3">
           <div v-for="f in rateFields" :key="f.key" class="grid gap-1">
             <Label class="text-xs text-gray-600">{{ f.label }}</Label>
@@ -573,9 +573,70 @@ async function moveModel(index: number, delta: number) {
             <Label class="text-xs text-gray-600">排队超时（秒）</Label>
             <Input v-model.number="settings.queue_timeout_seconds" type="number" />
           </div>
-          <div class="flex items-end md:col-span-2">
-            <Button size="sm" :disabled="busy" @click="saveSettings">保存限速参数</Button>
+          <div class="flex items-center justify-between rounded-md border px-3 py-2 md:col-span-2">
+            <div>
+              <Label class="block text-sm">AI 请求数据瘦身（省 30%~60% 流量）</Label>
+              <span class="text-xs text-gray-500">
+                自动去掉卖家头像/图片链接等冗余字段并压缩 JSON，100% 保留商品和评价文字
+              </span>
+            </div>
+            <Switch
+              :model-value="settings.slim_ai_payload !== false"
+              :disabled="busy"
+              @update:model-value="(v: boolean) => run(async () => { await updateRateSettings({ slim_ai_payload: Boolean(v) }) }, v ? '已开启 AI 数据瘦身' : '已关闭 AI 数据瘦身')"
+            />
           </div>
+        </div>
+        <Button size="sm" :disabled="busy" @click="saveSettings">保存限速参数</Button>
+      </CardContent>
+      <CardContent v-else class="py-6 text-sm text-gray-500">加载中…</CardContent>
+    </Card>
+
+    <!-- 卡片 3：防风控与多任务排队 -->
+    <Card>
+      <CardHeader class="flex flex-wrap flex-row items-center justify-between gap-3 space-y-0 pb-4">
+        <div class="space-y-1">
+          <CardTitle>防风控与多任务排队</CardTitle>
+          <CardDescription>
+            防止多个监控任务同一秒同时启动撞同一个账号/IP 触发闲鱼滑块验证；同一账号触发风控时自动避让 15 分钟。
+          </CardDescription>
+        </div>
+        <div v-if="settings" class="flex items-center gap-2 text-xs">
+          <Switch
+            :model-value="settings.task_queue_enabled !== false"
+            :disabled="busy"
+            @update:model-value="(v: boolean) => run(async () => { await updateRateSettings({ task_queue_enabled: Boolean(v) }) }, v ? '已开启多任务自动排队' : '已关闭多任务自动排队')"
+          />
+          <span :class="settings.task_queue_enabled !== false ? 'text-emerald-700 font-medium' : 'text-gray-400'">
+            {{ settings.task_queue_enabled !== false ? '排队已开启' : '排队已关闭' }}
+          </span>
+        </div>
+      </CardHeader>
+
+      <CardContent v-if="settings">
+        <div class="grid gap-3 md:grid-cols-4">
+          <div class="grid gap-1">
+            <Label class="text-xs text-gray-600">同时运行爬虫上限</Label>
+            <Input v-model.number="settings.max_concurrent_tasks" type="number" min="1" />
+          </div>
+          <div class="grid gap-1">
+            <Label class="text-xs text-gray-600">任务间最短冷却（秒）</Label>
+            <Input v-model.number="settings.task_cooldown_min_seconds" type="number" min="0" />
+          </div>
+          <div class="grid gap-1">
+            <Label class="text-xs text-gray-600">任务间最长冷却（秒）</Label>
+            <Input v-model.number="settings.task_cooldown_max_seconds" type="number" min="0" />
+          </div>
+          <div class="grid gap-1">
+            <Label class="text-xs text-gray-600">定时随机偏移（秒，0=关）</Label>
+            <Input v-model.number="settings.cron_jitter_seconds" type="number" min="0" />
+          </div>
+        </div>
+        <div class="mt-3 flex items-center justify-between gap-2">
+          <span class="text-xs text-gray-500">
+            推荐保持「同时运行上限 = 1」，哪怕 3 个任务都设每 2 小时也会自动挨个错峰跑，且 NAS 内存更稳。
+          </span>
+          <Button size="sm" :disabled="busy" @click="saveSettings">保存防风控设置</Button>
         </div>
       </CardContent>
       <CardContent v-else class="py-6 text-sm text-gray-500">加载中…</CardContent>

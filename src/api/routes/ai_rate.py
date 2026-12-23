@@ -33,6 +33,12 @@ class SettingsPayload(BaseModel):
     daily_limit: Optional[int] = None
     queue_timeout_seconds: Optional[float] = Field(default=None, gt=0)
     fallback_to_env: Optional[bool] = None
+    slim_ai_payload: Optional[bool] = None
+    task_queue_enabled: Optional[bool] = None
+    max_concurrent_tasks: Optional[int] = Field(default=None, ge=1)
+    task_cooldown_min_seconds: Optional[int] = Field(default=None, ge=0)
+    task_cooldown_max_seconds: Optional[int] = Field(default=None, ge=0)
+    cron_jitter_seconds: Optional[int] = Field(default=None, ge=0)
 
 
 class ModelPayload(BaseModel):

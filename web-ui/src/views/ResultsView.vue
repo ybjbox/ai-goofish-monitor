@@ -16,7 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { getFailedCount, reanalyzeFailed } from '@/api/aiRate'
+import { getExcludeKeywords, getFailedCount, reanalyzeFailed } from '@/api/aiRate'
+import ExcludeKeywordsDialog from '@/components/results/ExcludeKeywordsDialog.vue'
 
 const { t } = useI18n()
 
@@ -41,6 +42,9 @@ const {
 
 const REANALYZE_BATCH_SIZE = 3
 const failedCount = ref(0)
+const excludeKeywordsCount = ref(0)
+const excludeKeywordsEnabled = ref(true)
+const isExcludeDialogOpen = ref(false)
 const isReanalyzing = ref(false)
 const stopReanalyzeRequested = ref(false)
 const reanalyzeProgress = ref({
@@ -52,7 +56,19 @@ const reanalyzeProgress = ref({
 })
 
 watch(selectedFile, async (file) => {
-  failedCount.value = file ? await getFailedCount(file).catch(() => 0) : 0
+  if (!file) {
+    failedCount.value = 0
+    excludeKeywordsCount.value = 0
+    excludeKeywordsEnabled.value = true
+    return
+  }
+  const [fc, rule] = await Promise.all([
+    getFailedCount(file).catch(() => 0),
+    getExcludeKeywords(file).catch(() => null),
+  ])
+  failedCount.value = fc
+  excludeKeywordsCount.value = rule?.keywords?.length ?? 0
+  excludeKeywordsEnabled.value = rule?.enabled ?? true
 }, { immediate: true })
 
 function handleStopReanalyze() {
@@ -235,27 +251,39 @@ async function handleSaveBlacklistRules() {
       @delete="openDeleteDialog"
     />
 
-    <div v-if="selectedFile && (failedCount > 0 || isReanalyzing)" class="mb-4 flex flex-wrap items-center gap-3">
-      <span class="text-sm text-amber-700">
-        <template v-if="isReanalyzing">
-          正在分批重新分析：{{ reanalyzeProgress.done }}/{{ reanalyzeProgress.total }}（成功 {{ reanalyzeProgress.succeeded }}，仍失败 {{ reanalyzeProgress.stillFailed }}）
-        </template>
-        <template v-else>
-          有 {{ failedCount }} 条商品 AI 分析失败
-        </template>
-      </span>
-      <Button variant="outline" :disabled="isReanalyzing" @click="handleReanalyze">
-        {{ isReanalyzing ? '分批重分析中…' : `重新分析失败项 (${failedCount})` }}
+    <div v-if="selectedFile" class="mb-4 flex flex-wrap items-center gap-3">
+      <Button variant="outline" size="sm" @click="isExcludeDialogOpen = true">
+        ✨ 前置排除词 ({{ excludeKeywordsCount }}{{ excludeKeywordsCount > 0 && !excludeKeywordsEnabled ? ' · 已停用' : '' }})
       </Button>
-      <Button
-        v-if="isReanalyzing"
-        variant="ghost"
-        :disabled="stopReanalyzeRequested"
-        @click="handleStopReanalyze"
-      >
-        {{ stopReanalyzeRequested ? '将在本批结束后停止…' : '停止' }}
-      </Button>
+      <template v-if="failedCount > 0 || isReanalyzing">
+        <span class="text-sm text-amber-700">
+          <template v-if="isReanalyzing">
+            正在分批重新分析：{{ reanalyzeProgress.done }}/{{ reanalyzeProgress.total }}（成功 {{ reanalyzeProgress.succeeded }}，仍失败 {{ reanalyzeProgress.stillFailed }}）
+          </template>
+          <template v-else>
+            有 {{ failedCount }} 条商品 AI 分析失败
+          </template>
+        </span>
+        <Button variant="outline" size="sm" :disabled="isReanalyzing" @click="handleReanalyze">
+          {{ isReanalyzing ? '分批重分析中…' : `重新分析失败项 (${failedCount})` }}
+        </Button>
+        <Button
+          v-if="isReanalyzing"
+          variant="ghost"
+          size="sm"
+          :disabled="stopReanalyzeRequested"
+          @click="handleStopReanalyze"
+        >
+          {{ stopReanalyzeRequested ? '将在本批结束后停止…' : '停止' }}
+        </Button>
+      </template>
     </div>
+
+    <ExcludeKeywordsDialog
+      v-model:open="isExcludeDialogOpen"
+      :filename="selectedFile"
+      @updated="(cnt, en) => { excludeKeywordsCount = cnt; excludeKeywordsEnabled = en }"
+    />
 
     <ResultsInsightsPanel :insights="insights" :selected-task-label="selectedTaskLabel" />
 

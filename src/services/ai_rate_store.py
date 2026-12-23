@@ -58,7 +58,13 @@ _SCHEMA = (
         daily_limit INTEGER NOT NULL DEFAULT 0,
         queue_timeout_seconds REAL NOT NULL DEFAULT 300,
         active_preset_id INTEGER,
-        fallback_to_env INTEGER NOT NULL DEFAULT 0
+        fallback_to_env INTEGER NOT NULL DEFAULT 0,
+        slim_ai_payload INTEGER NOT NULL DEFAULT 1,
+        task_queue_enabled INTEGER NOT NULL DEFAULT 1,
+        max_concurrent_tasks INTEGER NOT NULL DEFAULT 1,
+        task_cooldown_min_seconds INTEGER NOT NULL DEFAULT 30,
+        task_cooldown_max_seconds INTEGER NOT NULL DEFAULT 90,
+        cron_jitter_seconds INTEGER NOT NULL DEFAULT 60
     )
     """,
     """
@@ -143,15 +149,31 @@ def env_default_settings() -> dict:
         "queue_timeout_seconds": _env_float("AI_QUEUE_TIMEOUT_SECONDS", 300.0),
         "active_preset_id": None,
         "fallback_to_env": _env_bool("AI_FALLBACK_TO_ENV", False),
+        "slim_ai_payload": _env_bool("AI_SLIM_PAYLOAD", True),
+        "task_queue_enabled": _env_bool("TASK_QUEUE_ENABLED", True),
+        "max_concurrent_tasks": max(1, _env_int("TASK_MAX_CONCURRENT", 1)),
+        "task_cooldown_min_seconds": max(0, _env_int("TASK_COOLDOWN_MIN_SECONDS", 30)),
+        "task_cooldown_max_seconds": max(0, _env_int("TASK_COOLDOWN_MAX_SECONDS", 90)),
+        "cron_jitter_seconds": max(0, _env_int("TASK_CRON_JITTER_SECONDS", 60)),
     }
 
 
 def _migrate_rate_settings(conn) -> None:
     cols = [r[1] for r in conn.execute("PRAGMA table_info(ai_rate_settings)").fetchall()]
-    if cols and "fallback_to_env" not in cols:
-        conn.execute(
-            "ALTER TABLE ai_rate_settings ADD COLUMN fallback_to_env INTEGER NOT NULL DEFAULT 0"
-        )
+    if not cols:
+        return
+    migrations = (
+        ("fallback_to_env", "INTEGER NOT NULL DEFAULT 0"),
+        ("slim_ai_payload", "INTEGER NOT NULL DEFAULT 1"),
+        ("task_queue_enabled", "INTEGER NOT NULL DEFAULT 1"),
+        ("max_concurrent_tasks", "INTEGER NOT NULL DEFAULT 1"),
+        ("task_cooldown_min_seconds", "INTEGER NOT NULL DEFAULT 30"),
+        ("task_cooldown_max_seconds", "INTEGER NOT NULL DEFAULT 90"),
+        ("cron_jitter_seconds", "INTEGER NOT NULL DEFAULT 60"),
+    )
+    for col_name, col_def in migrations:
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE ai_rate_settings ADD COLUMN {col_name} {col_def}")
 
 
 def ensure_schema(db_path: str | None = None) -> None:
@@ -250,12 +272,20 @@ def _seed_settings(conn) -> None:
         """
         INSERT INTO ai_rate_settings
             (id, rpm, tpm, concurrency, max_images, retry_base_delay,
-             daily_limit, queue_timeout_seconds, active_preset_id, fallback_to_env)
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+             daily_limit, queue_timeout_seconds, active_preset_id, fallback_to_env,
+             slim_ai_payload, task_queue_enabled, max_concurrent_tasks,
+             task_cooldown_min_seconds, task_cooldown_max_seconds, cron_jitter_seconds)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
         """,
         (s["rpm"], s["tpm"], s["concurrency"], s["max_images"],
          s["retry_base_delay"], s["daily_limit"], s["queue_timeout_seconds"],
-         1 if s["fallback_to_env"] else 0),
+         1 if s["fallback_to_env"] else 0,
+         1 if s["slim_ai_payload"] else 0,
+         1 if s["task_queue_enabled"] else 0,
+         s["max_concurrent_tasks"],
+         s["task_cooldown_min_seconds"],
+         s["task_cooldown_max_seconds"],
+         s["cron_jitter_seconds"]),
     )
 
 
@@ -401,19 +431,30 @@ def get_settings(db_path: str | None = None) -> dict:
         "queue_timeout_seconds": row["queue_timeout_seconds"],
         "active_preset_id": row["active_preset_id"],
         "fallback_to_env": bool(row["fallback_to_env"]) if "fallback_to_env" in keys else False,
+        "slim_ai_payload": bool(row["slim_ai_payload"]) if "slim_ai_payload" in keys else True,
+        "task_queue_enabled": bool(row["task_queue_enabled"]) if "task_queue_enabled" in keys else True,
+        "max_concurrent_tasks": int(row["max_concurrent_tasks"]) if "max_concurrent_tasks" in keys else 1,
+        "task_cooldown_min_seconds": int(row["task_cooldown_min_seconds"]) if "task_cooldown_min_seconds" in keys else 30,
+        "task_cooldown_max_seconds": int(row["task_cooldown_max_seconds"]) if "task_cooldown_max_seconds" in keys else 90,
+        "cron_jitter_seconds": int(row["cron_jitter_seconds"]) if "cron_jitter_seconds" in keys else 60,
     }
 
 
 def update_settings(data: dict, db_path: str | None = None) -> dict:
     ensure_schema(db_path)
-    allowed = ("rpm", "tpm", "concurrency", "max_images", "retry_base_delay",
-               "daily_limit", "queue_timeout_seconds", "active_preset_id",
-               "fallback_to_env")
+    bool_fields = {"fallback_to_env", "slim_ai_payload", "task_queue_enabled"}
+    allowed = (
+        "rpm", "tpm", "concurrency", "max_images", "retry_base_delay",
+        "daily_limit", "queue_timeout_seconds", "active_preset_id",
+        "fallback_to_env", "slim_ai_payload", "task_queue_enabled",
+        "max_concurrent_tasks", "task_cooldown_min_seconds",
+        "task_cooldown_max_seconds", "cron_jitter_seconds",
+    )
     fields = [f for f in allowed if f in data]
     if fields:
         assignments = ", ".join(f"{f} = ?" for f in fields)
         values = tuple(
-            (1 if data[f] else 0) if f == "fallback_to_env" else data[f]
+            (1 if data[f] else 0) if f in bool_fields else data[f]
             for f in fields
         )
         with sqlite_connection(db_path) as conn:

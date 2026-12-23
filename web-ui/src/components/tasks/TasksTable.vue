@@ -28,6 +28,7 @@ import {
   Search
 } from 'lucide-vue-next'
 import { formatCountdown, formatNextRunAbsolute } from '@/lib/taskSchedule'
+import { describeCron } from '@/lib/cronHelper'
 
 interface Props {
   tasks: Task[]
@@ -152,9 +153,15 @@ const emit = defineEmits<{
               />
               <Badge
                 variant="outline"
-                :class="task.is_running ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-500'"
+                :class="
+                  task.is_running
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : task.is_queued
+                      ? 'border-amber-200 bg-amber-50 text-amber-700'
+                      : 'border-slate-200 bg-slate-50 text-slate-500'
+                "
               >
-                {{ task.is_running ? t('common.running') : t('common.idle') }}
+                {{ task.is_running ? t('common.running') : task.is_queued ? `排队 #${task.queue_position ?? 1}` : t('common.idle') }}
               </Badge>
             </div>
           </div>
@@ -192,9 +199,9 @@ const emit = defineEmits<{
                 {{ resolveNextRunLabel(task) }}
               </p>
               <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span class="inline-flex items-center gap-1">
+                <span class="inline-flex items-center gap-1" :title="task.cron || undefined">
                   <Clock class="h-3.5 w-3.5" />
-                  {{ task.cron || 'MANUAL' }}
+                  {{ describeCron(task.cron) }}
                 </span>
                 <span class="inline-flex items-center gap-1">
                   <Layers class="h-3.5 w-3.5" />
@@ -332,9 +339,9 @@ const emit = defineEmits<{
                   @update:model-value="(val: boolean) => emit('toggle-enabled', task, val)"
                 />
                 <div class="flex items-center gap-1.5">
-                  <div :class="[ 'w-1.5 h-1.5 rounded-full shadow-sm', task.is_running ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300' ]"></div>
-                  <span :class="[ 'text-[9px] font-black tracking-widest uppercase', task.is_running ? 'text-emerald-600' : 'text-slate-400' ]">
-                    {{ task.is_running ? 'ACTIVE' : 'IDLE' }}
+                  <div :class="[ 'w-1.5 h-1.5 rounded-full shadow-sm', task.is_running ? 'bg-emerald-500 animate-pulse' : task.is_queued ? 'bg-amber-500 animate-pulse' : 'bg-slate-300' ]"></div>
+                  <span :class="[ 'text-[9px] font-black tracking-widest uppercase', task.is_running ? 'text-emerald-600' : task.is_queued ? 'text-amber-600' : 'text-slate-400' ]">
+                    {{ task.is_running ? 'ACTIVE' : task.is_queued ? `QUEUED #${task.queue_position ?? 1}` : 'IDLE' }}
                   </span>
                 </div>
               </div>
@@ -432,9 +439,9 @@ const emit = defineEmits<{
             <!-- Column 5: Cron & Pages -->
             <TableCell class="align-middle text-center">
               <div class="inline-flex flex-col items-center gap-1.5">
-                <div class="flex items-center gap-1.5 bg-slate-100/50 border border-slate-200/30 px-2 py-1 rounded-lg">
+                <div class="flex items-center gap-1.5 bg-slate-100/50 border border-slate-200/30 px-2 py-1 rounded-lg" :title="task.cron || undefined">
                   <Clock class="w-3 h-3 text-slate-400" />
-                  <span class="text-[11px] font-black text-slate-600 tracking-tight">{{ task.cron || 'MANUAL' }}</span>
+                  <span class="text-[11px] font-bold text-slate-600 tracking-tight">{{ describeCron(task.cron) }}</span>
                 </div>
                 <div
                   class="px-2 py-1 rounded-md bg-amber-50/60 border border-amber-100/80 min-w-[112px]"

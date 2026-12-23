@@ -2,12 +2,15 @@
 调度服务
 负责管理定时任务的调度
 """
+import asyncio
+import random
 from datetime import datetime
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from typing import List
 
 from src.core.cron_utils import build_cron_trigger
 from src.domain.models.task import Task
+from src.services import ai_rate_store as rate_store
 from src.services.process_service import ProcessService
 
 
@@ -76,6 +79,15 @@ class SchedulerService:
         print("定时任务加载完成")
 
     async def _run_task(self, task_id: int, task_name: str):
-        """执行定时任务"""
+        """执行定时任务（可选随机偏移，避免整点机械打卡触发风控）"""
+        jitter = 0
+        try:
+            jitter = max(0, int(rate_store.get_settings().get("cron_jitter_seconds") or 0))
+        except Exception:
+            jitter = 0
+        if jitter > 0:
+            delay = random.uniform(0, jitter)
+            print(f"定时任务触发: '{task_name}' 将随机错峰 {delay:.0f} 秒后提交运行...")
+            await asyncio.sleep(delay)
         print(f"定时任务触发: 正在为任务 '{task_name}' 启动爬虫...")
         await self.process_service.start_task(task_id, task_name)

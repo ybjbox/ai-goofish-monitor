@@ -81,12 +81,20 @@ def is_json_output_unsupported_error(error: Exception) -> bool:
     if isinstance(body, dict) and body.get("param") in (
         "response_format",
         "response_format.type",
+        "text.format",
     ):
         return True
 
     message = str(error)
+    lowered = message.lower()
+    if "grammar" in lowered and ("response_format" in lowered or "json" in lowered):
+        return True
+    if "response_format" in lowered and any(
+        hint in lowered for hint in ("unsupported", "invalid", "not support", "not allowed", "unrecognized")
+    ):
+        return True
     return (
-        "not supported" in message.lower()
+        "not supported" in lowered
         and any(marker in message for marker in UNSUPPORTED_JSON_OUTPUT_MARKERS)
     )
 
