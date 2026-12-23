@@ -92,7 +92,16 @@ const emit = defineEmits<{
   (e: 'edit-task', task: Task): void
   (e: 'refresh-criteria', task: Task): void
   (e: 'toggle-enabled', task: Task, enabled: boolean): void
+  (e: 'unpause-task', task: Task): void
 }>()
+
+function formatRemainingDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds || 0))
+  const hours = Math.floor(s / 3600)
+  const mins = Math.floor((s % 3600) / 60)
+  if (hours > 0) return `${hours}小时${mins}分`
+  return `${Math.max(1, mins)}分钟`
+}
 </script>
 
 <template>
@@ -164,6 +173,23 @@ const emit = defineEmits<{
                 {{ task.is_running ? t('common.running') : task.is_queued ? `排队 #${task.queue_position ?? 1}` : t('common.idle') }}
               </Badge>
             </div>
+          </div>
+
+          <div
+            v-if="task.failure_guard?.is_paused"
+            class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs text-red-800"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold">
+                ⚠ 已风控熔断（连续失败 {{ task.failure_guard.consecutive_failures }}/{{ task.failure_guard.threshold }} · 剩余 {{ formatRemainingDuration(task.failure_guard.remaining_seconds) }}）
+              </div>
+              <div v-if="task.failure_guard.last_failure_reason" class="mt-0.5 line-clamp-1 text-red-700/80">
+                {{ task.failure_guard.last_failure_reason }}
+              </div>
+            </div>
+            <Button size="sm" variant="outline" class="h-7 border-red-300 bg-white px-2 text-xs text-red-700 hover:bg-red-100" @click="emit('unpause-task', task)">
+              🔓 一键解冻
+            </Button>
           </div>
 
           <div class="mt-4 grid gap-3 sm:grid-cols-2">
@@ -381,6 +407,23 @@ const emit = defineEmits<{
                    <div class="text-[10px] font-medium text-slate-400 truncate max-w-[120px]">
                       {{ resolveAccountName(task) }}
                    </div>
+                </div>
+
+                <div
+                  v-if="task.failure_guard?.is_paused"
+                  class="mt-1 flex flex-wrap items-center gap-2 rounded-md border border-red-200 bg-red-50/80 px-2 py-1 text-[11px] text-red-700"
+                  :title="task.failure_guard.last_failure_reason || undefined"
+                >
+                  <span class="font-semibold">
+                    ⚠ 熔断暂停（失败 {{ task.failure_guard.consecutive_failures }}/{{ task.failure_guard.threshold }} · 剩 {{ formatRemainingDuration(task.failure_guard.remaining_seconds) }}）
+                  </span>
+                  <button
+                    type="button"
+                    class="rounded border border-red-300 bg-white px-1.5 py-0.5 font-medium text-red-700 hover:bg-red-100"
+                    @click="emit('unpause-task', task)"
+                  >
+                    🔓 一键解冻
+                  </button>
                 </div>
               </div>
             </TableCell>

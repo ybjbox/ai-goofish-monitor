@@ -39,6 +39,9 @@ class SettingsPayload(BaseModel):
     task_cooldown_min_seconds: Optional[int] = Field(default=None, ge=0)
     task_cooldown_max_seconds: Optional[int] = Field(default=None, ge=0)
     cron_jitter_seconds: Optional[int] = Field(default=None, ge=0)
+    price_drop_reeval_enabled: Optional[bool] = None
+    price_drop_min_amount: Optional[float] = Field(default=None, ge=0)
+    price_drop_min_percent: Optional[float] = Field(default=None, ge=0)
 
 
 class ModelPayload(BaseModel):

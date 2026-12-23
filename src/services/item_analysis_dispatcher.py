@@ -76,7 +76,15 @@ class ItemAnalysisDispatcher:
         record["ai_analysis"] = await self._build_analysis_result(job, record)
         if await self._saver(record, job.keyword):
             self.completed_count += 1
-        await self._notify_if_recommended(item_data, record["ai_analysis"])
+        notify_analysis = dict(record["ai_analysis"])
+        price_drop = record.get("price_drop")
+        if isinstance(price_drop, dict) and notify_analysis.get("is_recommended"):
+            prefix = (
+                f"📉 降价重评（¥{price_drop.get('old_price')} → ¥{price_drop.get('new_price')}，"
+                f"直降 ¥{price_drop.get('drop_amount')} / -{price_drop.get('drop_percent')}%）\n"
+            )
+            notify_analysis["reason"] = prefix + str(notify_analysis.get("reason") or "")
+        await self._notify_if_recommended(item_data, notify_analysis)
 
     async def _load_seller_info(self, job: ItemAnalysisJob) -> dict:
         seller_info = {}

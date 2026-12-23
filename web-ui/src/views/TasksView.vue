@@ -9,6 +9,7 @@ import TaskCreateDialog from '@/components/tasks/TaskCreateDialog.vue'
 import TasksTable from '@/components/tasks/TasksTable.vue'
 import TaskForm from '@/components/tasks/TaskForm.vue'
 import { listAccounts, type AccountItem } from '@/api/accounts'
+import { unpauseTaskGuard } from '@/api/aiRate'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
@@ -160,6 +161,20 @@ async function handleStartTask(taskId: number) {
   }
 }
 
+async function handleUnpauseTask(task: Task) {
+  try {
+    const res = await unpauseTaskGuard(task.id)
+    toast({ title: res.message || `任务「${task.task_name}」已解除熔断` })
+    await fetchTasks()
+  } catch (e) {
+    toast({
+      title: '解除熔断失败',
+      description: (e as Error).message,
+      variant: 'destructive',
+    })
+  }
+}
+
 async function handleStopTask(taskId: number) {
   try {
     await stopTask(taskId)
@@ -276,6 +291,7 @@ onMounted(fetchAccountOptions)
       @stop-task="handleStopTask"
       @refresh-criteria="handleOpenCriteriaDialog"
       @toggle-enabled="handleToggleEnabled"
+      @unpause-task="handleUnpauseTask"
     />
 
     <Dialog v-model:open="isDeleteDialogOpen">

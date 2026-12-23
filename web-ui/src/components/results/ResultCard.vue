@@ -23,6 +23,7 @@ const emit = defineEmits<{
   (e: 'toggle-block', item: ResultItem): void
   (e: 'reanalyze-item', item: ResultItem): void
   (e: 'delete-item', item: ResultItem): void
+  (e: 'open-detail', item: ResultItem): void
 }>()
 const { t } = useI18n()
 
@@ -43,6 +44,7 @@ const crawlTime = props.item.爬取时间
   ? formatDateTime(props.item.爬取时间, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
   : t('common.unknown')
 const matchScore = ai?.value_score ?? 0
+const isSold = computed(() => props.item._status === 'sold')
 const isHidden = computed(() => props.item._effective_hidden === true || props.item._status === 'hidden')
 const isRuleHidden = computed(() => props.item._hidden_reason === 'rule')
 const canToggleBlock = computed(() => props.item._hidden_reason !== 'rule' && props.item._hidden_reason !== 'expired')
@@ -72,9 +74,9 @@ function handleDeleteClick() {
 </script>
 
 <template>
-  <Card class="group flex flex-col h-full border-none shadow-glass hover:shadow-card-hover transition-all duration-300 rounded-2xl overflow-hidden bg-white/80 backdrop-blur-sm" :class="{ 'opacity-50': isHidden }">
-    <!-- Image Header -->
-    <div class="relative aspect-[4/3] overflow-hidden">
+  <Card class="group flex flex-col h-full border-none shadow-glass hover:shadow-card-hover transition-all duration-300 rounded-2xl overflow-hidden bg-white/80 backdrop-blur-sm" :class="{ 'opacity-55': isHidden || isSold }">
+    <!-- Image Header (点击打开内嵌详情与多图相册弹窗) -->
+    <div class="relative aspect-[4/3] overflow-hidden cursor-pointer" @click="emit('open-detail', props.item)">
       <div class="absolute inset-0 bg-slate-200 animate-pulse" v-if="!imageUrl"></div>
       <img
         v-else
@@ -88,15 +90,21 @@ function handleDeleteClick() {
         <span class="text-white/80 text-xs font-semibold uppercase tracking-wider">{{ hiddenLabel }}</span>
       </div>
       <!-- Overlays -->
-      <div class="absolute top-3 left-3 flex gap-2">
-        <Badge v-if="isRecommended && !isHidden" variant="default" class="bg-emerald-500/90 backdrop-blur-md border-none shadow-sm">
+      <div class="absolute top-3 left-3 flex flex-wrap gap-1.5">
+        <Badge v-if="isSold" variant="secondary" class="bg-slate-800/85 text-white border-none backdrop-blur-md shadow-sm">
+          已售出
+        </Badge>
+        <Badge v-if="props.item.price_drop && !isSold" variant="default" class="bg-blue-600/90 text-white backdrop-blur-md border-none shadow-sm">
+          📉 降 ¥{{ props.item.price_drop.drop_amount }}
+        </Badge>
+        <Badge v-if="isRecommended && !isHidden && !isSold" variant="default" class="bg-emerald-500/90 backdrop-blur-md border-none shadow-sm">
           {{ t('results.card.curated') }}
         </Badge>
         <Badge v-if="isRuleHidden" variant="secondary" class="bg-slate-900/75 text-white border-none backdrop-blur-md shadow-sm">
           {{ t('results.card.blacklisted') }}
         </Badge>
       </div>
-      <div class="absolute top-3 right-3 flex gap-1.5">
+      <div class="absolute top-3 right-3 flex gap-1.5" @click.stop>
         <button
           v-if="canToggleBlock"
           type="button"
@@ -223,8 +231,15 @@ function handleDeleteClick() {
           <Trash2 v-if="!confirmDelete" class="w-3 h-3" />
           <span>{{ confirmDelete ? '确认删?' : '删除' }}</span>
         </button>
-        <a :href="info.商品链接" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1 text-primary font-bold hover:gap-1.5 transition-all">
-          {{ t('results.card.detail') }} <ExternalLink class="w-3 h-3" />
+        <button
+          type="button"
+          class="inline-flex items-center gap-0.5 text-primary font-bold hover:underline"
+          @click="emit('open-detail', props.item)"
+        >
+          详情
+        </button>
+        <a :href="info.商品链接" target="_blank" rel="noopener noreferrer" class="flex items-center gap-0.5 text-slate-400 hover:text-primary" title="去闲鱼打开原链接">
+          <ExternalLink class="w-3 h-3" />
         </a>
       </div>
     </CardFooter>

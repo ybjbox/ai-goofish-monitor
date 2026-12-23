@@ -4,10 +4,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 
 from src.services.result_file_service import validate_result_filename
 
 router = APIRouter(prefix="/api/results", tags=["reanalyze"])
+
+
+class ItemStatusUpdatePayload(BaseModel):
+    status: str
+    note: str = ""
 
 
 @router.get("/{filename}/failed-count")
@@ -59,3 +65,42 @@ async def delete_single_item(filename: str, item_id: str):
     if not delete_single_result_item(filename, item_id):
         raise HTTPException(status_code=404, detail="未找到该商品记录")
     return {"message": "商品记录已删除", "item_id": item_id}
+
+
+@router.post("/{filename}/items/{item_id}/check-status")
+async def post_check_item_live_status(filename: str, item_id: str):
+    """按需向闲鱼发起单条商品实时在售/已售状态检查。"""
+    from src.services.item_status_service import check_item_live_status
+
+    try:
+        validate_result_filename(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        return await check_item_live_status(filename, item_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.patch("/{filename}/items/{item_id}/status")
+async def patch_item_status(filename: str, item_id: str, payload: ItemStatusUpdatePayload):
+    """手动标记单条商品状态（如已售出 / 在售中）。"""
+    from src.services.item_status_service import update_single_item_status
+
+    try:
+        validate_result_filename(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        return update_single_item_status(
+            filename,
+            item_id,
+            payload.status,
+            note=payload.note or f"手动标记：{payload.status}",
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

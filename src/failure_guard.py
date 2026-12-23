@@ -188,9 +188,9 @@ class FailureGuard:
 
     def _update_task(self, task_key: str, updater) -> dict:
         _ensure_parent_dir(self.path)
-        with open(self.path, "a+", encoding="utf-8") as fh:
+        lock_path = f"{self.path}.lock"
+        with open(lock_path, "a+", encoding="utf-8") as fh:
             with _FileLock(fh):
-                fh.seek(0)
                 data = self._load()
                 tasks = data.setdefault("tasks", {})
                 entry = tasks.get(task_key) or {}
@@ -355,3 +355,35 @@ class FailureGuard:
 
         self._update_task(task_key, _apply)
         return result
+
+    def get_task_status(
+        self,
+        task_key: str,
+        *,
+        now: Optional[datetime] = None,
+    ) -> dict:
+        """读取指定任务的风控熔断状态（纯读本地 JSON，不发网络请求）。"""
+        current = _now(self.tz_name, now=now)
+        data = self._load()
+        entry = (data.get("tasks") or {}).get(task_key) or {}
+        if not isinstance(entry, dict):
+            entry = {}
+        paused_until = _str_to_dt(entry.get("paused_until"))
+        is_paused = bool(paused_until and paused_until > current)
+        remaining_seconds = (
+            max(0, int((paused_until - current).total_seconds())) if is_paused and paused_until else 0
+        )
+        return {
+            "is_paused": is_paused,
+            "consecutive_failures": _as_int(entry.get("consecutive_failures"), 0),
+            "threshold": self.threshold,
+            "paused_until": _dt_to_str(paused_until) if is_paused else None,
+            "remaining_seconds": remaining_seconds,
+            "last_failure_reason": (entry.get("last_failure_reason") or "").strip() or None,
+            "last_failure_at": entry.get("last_failure_at"),
+        }
+
+    def unpause_task(self, task_key: str, *, now: Optional[datetime] = None) -> dict:
+        """手动一键解除任务的风控熔断暂停状态。"""
+        self.record_success(task_key, now=now)
+        return self.get_task_status(task_key, now=now)

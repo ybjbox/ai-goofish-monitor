@@ -638,6 +638,41 @@ async function moveModel(index: number, delta: number) {
           </span>
           <Button size="sm" :disabled="busy" @click="saveSettings">保存防风控设置</Button>
         </div>
+
+        <!-- 老商品降价自动重评配置 -->
+        <div class="mt-4 border-t pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <div class="text-sm font-medium text-gray-900">📉 老商品降价自动重评与推送（0 额外闲鱼请求）</div>
+              <div class="text-xs text-gray-500">
+                搜索页再次扫到已入库的在售商品时，若同时达到以下降价金额与比例门槛，自动重评并推送降价提醒
+              </div>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <Switch
+                :model-value="settings.price_drop_reeval_enabled !== false"
+                :disabled="busy"
+                @update:model-value="(v: boolean) => run(async () => { await updateRateSettings({ price_drop_reeval_enabled: Boolean(v) }) }, v ? '已开启老商品降价自动重评' : '已关闭老商品降价自动重评')"
+              />
+              <span :class="settings.price_drop_reeval_enabled !== false ? 'text-emerald-700 font-medium' : 'text-gray-400'">
+                {{ settings.price_drop_reeval_enabled !== false ? '已开启' : '已关闭' }}
+              </span>
+            </div>
+          </div>
+          <div class="grid gap-3 md:grid-cols-3">
+            <div class="grid gap-1">
+              <Label class="text-xs text-gray-600">最小降价金额（元）</Label>
+              <Input v-model.number="settings.price_drop_min_amount" type="number" min="0" />
+            </div>
+            <div class="grid gap-1">
+              <Label class="text-xs text-gray-600">最小降价比例（%）</Label>
+              <Input v-model.number="settings.price_drop_min_percent" type="number" min="0" />
+            </div>
+            <div class="flex items-end">
+              <Button variant="outline" size="sm" :disabled="busy" @click="saveSettings">保存降价门槛</Button>
+            </div>
+          </div>
+        </div>
       </CardContent>
       <CardContent v-else class="py-6 text-sm text-gray-500">加载中…</CardContent>
     </Card>

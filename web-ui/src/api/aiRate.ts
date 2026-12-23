@@ -28,6 +28,9 @@ export interface RateSettings {
   task_cooldown_min_seconds?: number
   task_cooldown_max_seconds?: number
   cron_jitter_seconds?: number
+  price_drop_reeval_enabled?: boolean
+  price_drop_min_amount?: number
+  price_drop_min_percent?: number
   today_count?: number
 }
 
@@ -257,3 +260,27 @@ export const deleteSingleResultItem = (
   itemId: string,
 ): Promise<{ message: string; item_id: string }> =>
   http(`/api/results/${filename}/items/${encodeURIComponent(itemId)}`, json('DELETE'))
+
+export const checkItemLiveStatus = (
+  filename: string,
+  itemId: string,
+): Promise<{
+  filename: string
+  item_id: string
+  detected: string
+  status: string
+  updated: boolean
+  message: string
+  checked_at?: string
+}> => http(`/api/results/${filename}/items/${encodeURIComponent(itemId)}/check-status`, json('POST'))
+
+export const updateSingleItemStatus = (
+  filename: string,
+  itemId: string,
+  status: 'active' | 'sold' | 'expired' | 'hidden',
+): Promise<{ filename: string; item_id: string; status: string; checked_at: string }> =>
+  http(`/api/results/${filename}/items/${encodeURIComponent(itemId)}/status`, json('PATCH', { status }))
+
+export const unpauseTaskGuard = (
+  taskId: number,
+): Promise<{ message: string }> => http(`/api/tasks/${taskId}/unpause`, json('POST'))

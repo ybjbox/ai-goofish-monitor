@@ -96,6 +96,9 @@ def _decorate_record_visibility(record: dict, status: str | None, blacklist_keyw
     hidden_reason = None
     if status == "expired":
         hidden_reason = "expired"
+    elif status == "sold":
+        # 已售商品保留在列表中并自动沉底、打灰展示，方便作为历史价格参考
+        hidden_reason = None
     elif status and status != "active":
         hidden_reason = "manual"
     elif matched_keywords:
@@ -166,6 +169,36 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
         keyword_hit_count = 0
 
     with sqlite_connection() as conn:
+        result_filename = build_result_filename(keyword)
+        price_val = parse_price_value(item.get("当前售价"))
+        raw_payload = json.dumps(record, ensure_ascii=False)
+        analysis_status = derive_analysis_status(analysis)
+        if record.get("price_drop"):
+            cur = conn.execute(
+                """
+                UPDATE result_items
+                SET crawl_time = ?, price = ?, price_display = ?, title = ?,
+                    is_recommended = ?, analysis_source = ?, keyword_hit_count = ?,
+                    raw_json = ?, analysis_status = ?
+                WHERE result_filename = ? AND link_unique_key = ?
+                """,
+                (
+                    record.get("爬取时间", ""),
+                    price_val,
+                    item.get("当前售价"),
+                    item.get("商品标题"),
+                    1 if analysis.get("is_recommended") else 0,
+                    analysis.get("analysis_source"),
+                    keyword_hit_count,
+                    raw_payload,
+                    analysis_status,
+                    result_filename,
+                    link_unique_key,
+                ),
+            )
+            if cur.rowcount > 0:
+                conn.commit()
+                return True
         conn.execute(
             """
             INSERT OR IGNORE INTO result_items (
@@ -176,12 +209,12 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                build_result_filename(keyword),
+                result_filename,
                 record.get("搜索关键字", keyword),
                 record.get("任务名称", ""),
                 record.get("爬取时间", ""),
                 item.get("发布时间"),
-                parse_price_value(item.get("当前售价")),
+                price_val,
                 item.get("当前售价"),
                 item.get("商品ID"),
                 item.get("商品标题"),
@@ -191,8 +224,8 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
                 1 if analysis.get("is_recommended") else 0,
                 analysis.get("analysis_source"),
                 keyword_hit_count,
-                json.dumps(record, ensure_ascii=False),
-                derive_analysis_status(analysis),
+                raw_payload,
+                analysis_status,
             ),
         )
         conn.commit()

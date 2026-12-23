@@ -24,6 +24,7 @@ import {
   reanalyzeSingleItem,
 } from '@/api/aiRate'
 import ExcludeKeywordsDialog from '@/components/results/ExcludeKeywordsDialog.vue'
+import ItemDetailDialog from '@/components/results/ItemDetailDialog.vue'
 import type { ResultItem } from '@/types/result.d.ts'
 
 const { t } = useI18n()
@@ -52,7 +53,14 @@ const failedCount = ref(0)
 const excludeKeywordsCount = ref(0)
 const excludeKeywordsEnabled = ref(true)
 const isExcludeDialogOpen = ref(false)
+const detailDialogItem = ref<ResultItem | null>(null)
+const isDetailDialogOpen = ref(false)
 const reanalyzingItemId = ref<string | null>(null)
+
+function handleOpenItemDetail(item: ResultItem) {
+  detailDialogItem.value = item
+  isDetailDialogOpen.value = true
+}
 const isReanalyzing = ref(false)
 const stopReanalyzeRequested = ref(false)
 const reanalyzeProgress = ref({
@@ -338,6 +346,15 @@ async function handleSaveBlacklistRules() {
       @toggle-block="toggleItemBlock"
       @reanalyze-item="handleReanalyzeSingleItem"
       @delete-item="handleDeleteSingleItem"
+      @open-detail="handleOpenItemDetail"
+    />
+
+    <ItemDetailDialog
+      v-model:open="isDetailDialogOpen"
+      :item="detailDialogItem"
+      :filename="selectedFile"
+      @status-changed="refreshResults"
+      @reanalyze="handleReanalyzeSingleItem"
     />
 
     <Dialog v-model:open="isDeleteDialogOpen">

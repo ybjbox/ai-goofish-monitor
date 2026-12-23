@@ -16,6 +16,7 @@ const emit = defineEmits<{
   (e: 'toggle-block', item: ResultItem): void
   (e: 'reanalyze-item', item: ResultItem): void
   (e: 'delete-item', item: ResultItem): void
+  (e: 'open-detail', item: ResultItem): void
 }>()
 const skeletonItems = Array.from({ length: 8 }, (_, index) => index)
 </script>
@@ -57,6 +58,7 @@ const skeletonItems = Array.from({ length: 8 }, (_, index) => index)
         @toggle-block="emit('toggle-block', $event)"
         @reanalyze-item="emit('reanalyze-item', $event)"
         @delete-item="emit('delete-item', $event)"
+        @open-detail="emit('open-detail', $event)"
       />
     </div>
   </div>

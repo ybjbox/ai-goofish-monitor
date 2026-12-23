@@ -51,6 +51,11 @@ from src.services.exclude_keywords_service import (
     get_task_exclude_rule,
     match_exclude_keyword,
 )
+from src.services.price_drop_service import (
+    evaluate_price_drop,
+    load_active_item_prices,
+)
+from src.services import ai_rate_store as rate_store
 from src.infrastructure.persistence.storage_names import build_result_filename
 from src.services.item_analysis_dispatcher import (
     ItemAnalysisDispatcher,
@@ -542,6 +547,7 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
     historical_snapshots = load_price_snapshots(keyword)
     result_filename = build_result_filename(keyword)
     processed_links = load_processed_link_keys(keyword)
+    active_item_prices = load_active_item_prices(keyword)
     if processed_links:
         print(f"LOG: 发现已存在结果集 {result_filename}，已加载 {len(processed_links)} 个历史商品用于去重。")
     else:
@@ -1026,11 +1032,27 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                             break
 
                         unique_key = get_link_unique_key(item_data["商品链接"])
+                        price_drop_info = None
                         if unique_key in processed_links:
+                            drop_cfg = rate_store.get_settings()
+                            if drop_cfg.get("price_drop_reeval_enabled", True):
+                                price_drop_info = evaluate_price_drop(
+                                    active_item_prices.get(unique_key),
+                                    item_data.get("当前售价"),
+                                    min_amount=float(drop_cfg.get("price_drop_min_amount") or 10.0),
+                                    min_percent=float(drop_cfg.get("price_drop_min_percent") or 2.0),
+                                )
+                            if price_drop_info is None:
+                                log_time(
+                                    f"[页内进度 {i}/{total_items_on_page}] 商品 '{item_data['商品标题'][:20]}...' 已存在，跳过。"
+                                )
+                                continue
+                            active_item_prices[unique_key] = price_drop_info.new_price
                             log_time(
-                                f"[页内进度 {i}/{total_items_on_page}] 商品 '{item_data['商品标题'][:20]}...' 已存在，跳过。"
+                                f"[页内进度 {i}/{total_items_on_page}] [降价重评] 发现降价商品 "
+                                f"'{item_data['商品标题'][:24]}...' ¥{price_drop_info.old_price} -> ¥{price_drop_info.new_price} "
+                                f"(-¥{price_drop_info.drop_amount} / -{price_drop_info.drop_percent}%)"
                             )
-                            continue
 
                         # 前置排除词第一关：列表标题命中直接跳过（不打开详情页、不下图片、不调 AI）
                         exclude_rule = get_task_exclude_rule(task_config.get("task_name", ""))
@@ -1137,6 +1159,8 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
 
                                 # 前置排除词第二关：详情正文命中直接跳过（不采卖家、不下图片、不调 AI）
                                 detail_desc = str(await safe_get(item_do, "desc", default="") or "")
+                                if detail_desc:
+                                    item_data["商品描述"] = detail_desc
                                 hit_detail_kw = match_exclude_keyword(
                                     f"{item_data.get('商品标题', '')} {detail_desc}", exclude_kws
                                 )
@@ -1159,6 +1183,8 @@ async def scrape_xianyu(task_config: dict, debug_limit: int = 0):
                                     "商品信息": item_data,
                                     "卖家信息": {},
                                 }
+                                if price_drop_info is not None:
+                                    final_record["price_drop"] = price_drop_info.to_dict()
                                 price_reference = build_market_reference(
                                     keyword=keyword,
                                     item=item_data,

@@ -2,6 +2,7 @@
 
 export interface ProductInfo {
   "商品标题": string;
+  "商品描述"?: string;
   "当前售价": string;
   "商品原价"?: string;
   "“想要”人数"?: string | number;
@@ -93,6 +94,20 @@ export interface ResultInsights {
   latest_snapshot_at?: string | null;
 }
 
+export interface PriceDropRecord {
+  old_price: number;
+  new_price: number;
+  drop_amount: number;
+  drop_percent: number;
+  detected_at: string;
+}
+
+export interface LiveStatusCheckRecord {
+  status: string;
+  checked_at: string;
+  note?: string;
+}
+
 export interface ResultItem {
   "爬取时间": string;
   "搜索关键字": string;
@@ -101,7 +116,9 @@ export interface ResultItem {
   "卖家信息": SellerInfo;
   ai_analysis: AiAnalysis;
   price_insight?: PriceInsight;
-  _status?: 'active' | 'hidden' | 'expired';
+  price_drop?: PriceDropRecord;
+  live_status_check?: LiveStatusCheckRecord;
+  _status?: 'active' | 'hidden' | 'expired' | 'sold';
   _effective_hidden?: boolean;
   _hidden_reason?: 'manual' | 'rule' | 'expired' | null;
   _matched_blacklist_keywords?: string[];

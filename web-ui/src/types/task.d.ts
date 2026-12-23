@@ -1,5 +1,15 @@
 // Based on the Pydantic model in the backend
 
+export interface TaskFailureGuardStatus {
+  is_paused: boolean;
+  consecutive_failures: number;
+  threshold: number;
+  paused_until?: string | null;
+  remaining_seconds: number;
+  last_failure_reason?: string | null;
+  last_failure_at?: string | null;
+}
+
 export interface Task {
   id: number;
   task_name: string;
@@ -25,6 +35,7 @@ export interface Task {
   is_running: boolean;
   is_queued?: boolean;
   queue_position?: number | null;
+  failure_guard?: TaskFailureGuardStatus;
 }
 
 export type TaskGenerationStatus = 'queued' | 'running' | 'completed' | 'failed';

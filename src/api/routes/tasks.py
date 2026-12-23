@@ -65,10 +65,13 @@ async def get_tasks(
     items = serialize_tasks(tasks, scheduler_service)
     proc = getattr(scheduler_service, "process_service", None)
     if proc is not None and hasattr(proc, "queue_position"):
+        guard = getattr(proc, "failure_guard", None)
         for item in items:
             pos = proc.queue_position(item["id"])
             item["is_queued"] = pos is not None
             item["queue_position"] = pos
+            if guard is not None and hasattr(guard, "get_task_status"):
+                item["failure_guard"] = guard.get_task_status(item.get("task_name", ""))
     return items
 @router.get("/{task_id}", response_model=dict)
 async def get_task(
@@ -277,6 +280,23 @@ async def start_task(
     if pos is not None:
         return {"message": f"任务 '{task.task_name}' 已加入运行队列（当前第 {pos} 位）", "queued": True, "queue_position": pos}
     return {"message": f"任务 '{task.task_name}' 已启动"}
+
+
+@router.post("/{task_id}/unpause", response_model=dict)
+async def unpause_task_failure_guard(
+    task_id: int,
+    task_service: TaskService = Depends(get_task_service),
+    process_service: ProcessService = Depends(get_process_service),
+):
+    """手动一键解除任务的风控熔断暂停状态"""
+    task = await task_service.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务未找到")
+    guard_status = process_service.failure_guard.unpause_task(task.task_name)
+    return {
+        "message": f"任务 '{task.task_name}' 已解除熔断暂停",
+        "failure_guard": guard_status,
+    }
 @router.post("/stop/{task_id}", response_model=dict)
 async def stop_task(
     task_id: int,
