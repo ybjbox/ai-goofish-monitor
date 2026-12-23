@@ -16,8 +16,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { getExcludeKeywords, getFailedCount, reanalyzeFailed } from '@/api/aiRate'
+import {
+  deleteSingleResultItem,
+  getExcludeKeywords,
+  getFailedCount,
+  reanalyzeFailed,
+  reanalyzeSingleItem,
+} from '@/api/aiRate'
 import ExcludeKeywordsDialog from '@/components/results/ExcludeKeywordsDialog.vue'
+import type { ResultItem } from '@/types/result.d.ts'
 
 const { t } = useI18n()
 
@@ -45,6 +52,7 @@ const failedCount = ref(0)
 const excludeKeywordsCount = ref(0)
 const excludeKeywordsEnabled = ref(true)
 const isExcludeDialogOpen = ref(false)
+const reanalyzingItemId = ref<string | null>(null)
 const isReanalyzing = ref(false)
 const stopReanalyzeRequested = ref(false)
 const reanalyzeProgress = ref({
@@ -73,6 +81,41 @@ watch(selectedFile, async (file) => {
 
 function handleStopReanalyze() {
   stopReanalyzeRequested.value = true
+}
+
+async function handleReanalyzeSingleItem(item: ResultItem) {
+  if (!selectedFile.value || reanalyzingItemId.value) return
+  const itemId = item.商品信息.商品ID
+  reanalyzingItemId.value = itemId
+  try {
+    const res = await reanalyzeSingleItem(selectedFile.value, itemId)
+    toast({
+      title: res.status === 'success'
+        ? (res.is_recommended ? '重新分析完成：推荐购买' : '重新分析完成：未推荐')
+        : '重新分析失败',
+      description: res.reason.slice(0, 120),
+      variant: res.status === 'success' ? 'default' : 'destructive',
+    })
+    failedCount.value = await getFailedCount(selectedFile.value).catch(() => failedCount.value)
+    await refreshResults()
+  } catch (e) {
+    toast({ title: '单条重新分析失败', description: (e as Error).message, variant: 'destructive' })
+  } finally {
+    reanalyzingItemId.value = null
+  }
+}
+
+async function handleDeleteSingleItem(item: ResultItem) {
+  if (!selectedFile.value) return
+  const itemId = item.商品信息.商品ID
+  try {
+    await deleteSingleResultItem(selectedFile.value, itemId)
+    toast({ title: '已删除该商品记录' })
+    failedCount.value = await getFailedCount(selectedFile.value).catch(() => failedCount.value)
+    await refreshResults()
+  } catch (e) {
+    toast({ title: '删除失败', description: (e as Error).message, variant: 'destructive' })
+  }
 }
 
 async function handleReanalyze() {
@@ -283,11 +326,19 @@ async function handleSaveBlacklistRules() {
       v-model:open="isExcludeDialogOpen"
       :filename="selectedFile"
       @updated="(cnt, en) => { excludeKeywordsCount = cnt; excludeKeywordsEnabled = en }"
+      @cleaned="async () => { if (selectedFile) { failedCount = await getFailedCount(selectedFile).catch(() => 0); await refreshResults() } }"
     />
 
     <ResultsInsightsPanel :insights="insights" :selected-task-label="selectedTaskLabel" />
 
-    <ResultsGrid :results="results" :is-loading="isLoading" @toggle-block="toggleItemBlock" />
+    <ResultsGrid
+      :results="results"
+      :is-loading="isLoading"
+      :reanalyzing-item-id="reanalyzingItemId"
+      @toggle-block="toggleItemBlock"
+      @reanalyze-item="handleReanalyzeSingleItem"
+      @delete-item="handleDeleteSingleItem"
+    />
 
     <Dialog v-model:open="isDeleteDialogOpen">
       <DialogContent class="sm:max-w-[420px]">

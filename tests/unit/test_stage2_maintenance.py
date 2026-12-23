@@ -1,0 +1,122 @@
+import asyncio
+import json
+import sqlite3
+from datetime import datetime, timedelta
+
+import pytest
+
+from src.services import ai_rate_store as store
+from src.services.db_maintenance_service import (
+    compact_database,
+    delete_result_items_by_ids,
+    delete_single_result_item,
+    get_db_stats,
+    preview_cleanup_by_age,
+    preview_cleanup_by_exclude_keywords,
+)
+
+
+@pytest.fixture()
+def stage2_db(tmp_path):
+    path = str(tmp_path / "stage2.sqlite3")
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """
+        CREATE TABLE result_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            result_filename TEXT NOT NULL,
+            task_name TEXT NOT NULL,
+            crawl_time TEXT NOT NULL,
+            price_display TEXT,
+            item_id TEXT,
+            title TEXT,
+            is_recommended INTEGER NOT NULL DEFAULT 0,
+            raw_json TEXT NOT NULL,
+            analysis_status TEXT
+        )
+        """
+    )
+    conn.execute(
+        "CREATE TABLE tasks (id INTEGER PRIMARY KEY, task_name TEXT, ai_prompt_base_file TEXT,"
+        " ai_prompt_criteria_file TEXT)"
+    )
+    conn.execute("CREATE TABLE price_snapshots (id INTEGER PRIMARY KEY)")
+    now = datetime.now()
+    old_time = (now - timedelta(days=45)).isoformat()
+    recent_time = (now - timedelta(days=2)).isoformat()
+    rows = [
+        ("xt6.jsonl", "萨洛蒙XT6", old_time, "¥200", "item-1", "技嘉1050显卡", 0,
+         json.dumps({"商品信息": {"商品ID": "item-1", "商品标题": "技嘉1050显卡", "商品图片列表": []}})),
+        ("xt6.jsonl", "萨洛蒙XT6", recent_time, "¥250", "item-2", "技嘉GTX显卡二手", 0,
+         json.dumps({"商品信息": {"商品ID": "item-2", "商品标题": "技嘉GTX显卡二手", "商品图片列表": []}})),
+        ("xt6.jsonl", "萨洛蒙XT6", old_time, "¥280", "item-3", "萨洛蒙XT6黑色43码", 1,
+         json.dumps({"商品信息": {"商品ID": "item-3", "商品标题": "萨洛蒙XT6黑色43码", "商品图片列表": []}})),
+        ("xt6.jsonl", "萨洛蒙XT6", recent_time, "¥299", "item-4", "萨洛蒙XT6白色40码", 0,
+         json.dumps({"商品信息": {"商品ID": "item-4", "商品标题": "萨洛蒙XT6白色40码", "商品图片列表": []}})),
+    ]
+    for r in rows:
+        conn.execute(
+            "INSERT INTO result_items (result_filename, task_name, crawl_time, price_display,"
+            " item_id, title, is_recommended, raw_json, analysis_status) VALUES (?,?,?,?,?,?,?,?, 'success')",
+            r,
+        )
+    conn.commit()
+    conn.close()
+    store._SCHEMA_READY.discard(path)
+    store.ensure_schema(path)
+    return path
+
+
+def test_exclude_preview_selective_delete_and_compact(stage2_db):
+    preview = preview_cleanup_by_exclude_keywords("xt6.jsonl", ["显卡", "白色"], db_path=stage2_db)
+    assert preview["total_matched"] == 3
+    assert preview["recommended_matched"] == 0
+
+    # 模拟用户在预览清单中剔除不想删的单个商品（保留 item-4），仅删除其余 2 条精确 ID
+    ids_to_delete = [it["row_id"] for it in preview["items"] if it["item_id"] != "item-4"]
+    assert len(ids_to_delete) == 2
+
+    res = delete_result_items_by_ids(ids_to_delete, compact_after=True, db_path=stage2_db)
+    assert res["deleted_count"] == 2
+    assert res["compacted"] is True
+    assert res["stats"]["result_items_count"] == 2
+    assert res["stats"]["recommended_count"] == 1
+
+
+def test_age_preview_protects_recommended_and_single_delete(stage2_db):
+    # 默认不包含已推荐商品，45 天前的 item-3（已推荐）必须被保护
+    p_safe = preview_cleanup_by_age(days=30, include_recommended=False, db_path=stage2_db)
+    assert [it["item_id"] for it in p_safe["items"]] == ["item-1"]
+
+    # 开启 include_recommended 时才会列出 item-3，且标记 is_recommended=True
+    p_all = preview_cleanup_by_age(days=30, include_recommended=True, db_path=stage2_db)
+    assert {it["item_id"] for it in p_all["items"]} == {"item-1", "item-3"}
+
+    # 单条删除
+    assert delete_single_result_item("xt6.jsonl", "item-4", db_path=stage2_db) is True
+    assert delete_single_result_item("xt6.jsonl", "item-4", db_path=stage2_db) is False
+
+    stats = get_db_stats(stage2_db)
+    assert stats["result_items_count"] == 3
+    compact_res = compact_database(stage2_db)
+    assert compact_res["after_mb"] <= compact_res["before_mb"]
+
+
+def test_reanalyze_single_item(monkeypatch, stage2_db):
+    import src.ai_handler as ai_handler
+    from src.services.reanalyze_service import reanalyze_single_item
+
+    async def fake_ai(_record, _imgs, _prompt):
+        return {"is_recommended": True, "reason": "单条重分析命中", "prompt_version": "v1"}
+
+    monkeypatch.setattr(ai_handler, "get_ai_analysis", fake_ai)
+    async def fake_notify(_item, _reason):
+        return {}
+    monkeypatch.setattr(ai_handler, "send_ntfy_notification", fake_notify)
+
+    res = asyncio.run(reanalyze_single_item("xt6.jsonl", "item-4", db_path=stage2_db))
+    assert res["status"] == "success"
+    assert res["is_recommended"] is True
+    assert res["notified"] is True
+    stats = get_db_stats(stage2_db)
+    assert stats["recommended_count"] == 2

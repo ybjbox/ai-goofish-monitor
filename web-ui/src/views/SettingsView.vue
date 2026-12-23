@@ -15,6 +15,7 @@ import { getPromptContent, listPrompts, updatePrompt } from '@/api/prompts'
 import NotificationSettingsPanel from '@/components/settings/NotificationSettingsPanel.vue'
 import RotationSettingsPanel from '@/components/settings/RotationSettingsPanel.vue'
 import AiRateSettingsPanel from '@/components/settings/AiRateSettingsPanel.vue'
+import DatabaseMaintenancePanel from '@/components/settings/DatabaseMaintenancePanel.vue'
 const { t } = useI18n()
 
 const {
@@ -291,6 +292,7 @@ watch(selectedPrompt, async (value) => {
             </div>
           </CardContent>
         </Card>
+        <DatabaseMaintenancePanel />
       </TabsContent>
 
       <!-- Prompt Tab -->

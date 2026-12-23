@@ -206,3 +206,89 @@ async def reanalyze_failed(filename: str, limit: int = 20,
         "notified": notified,
         "remaining_failed": failed_count(filename, db_path),
     }
+
+
+async def reanalyze_single_item(
+    filename: str,
+    item_id: str,
+    db_path: str | None = None,
+) -> dict:
+    """对结果集中的单条商品重新下载图片并调用 AI 重新分析。"""
+    from src.ai_handler import download_all_images, get_ai_analysis, send_ntfy_notification
+
+    store.ensure_schema(db_path)
+    with sqlite_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, task_name, raw_json FROM result_items
+            WHERE result_filename = ? AND item_id = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (filename, str(item_id)),
+        ).fetchone()
+    if row is None:
+        raise LookupError("未找到该商品记录")
+
+    record = json.loads(row["raw_json"])
+    task_name = str(row["task_name"] or "")
+    item = record.get("商品信息", {}) or {}
+    prompt_text = resolve_prompt(task_name, db_path)
+    image_urls = item.get("商品图片列表", []) or []
+    image_paths: list[str] = []
+    notified = False
+    try:
+        if image_urls:
+            image_paths = await download_all_images(
+                str(item.get("商品ID", item_id)),
+                image_urls,
+                task_name or "reanalyze",
+            )
+        analysis = await get_ai_analysis(record, image_paths, prompt_text)
+        if not analysis:
+            raise ValueError("AI analysis returned None after retries.")
+        analysis.setdefault("analysis_source", "ai")
+        analysis.setdefault("keyword_hit_count", 0)
+    except Exception as exc:
+        analysis = {
+            "analysis_source": "ai",
+            "is_recommended": False,
+            "reason": f"AI分析异常: {exc}",
+            "error": str(exc),
+            "keyword_hit_count": 0,
+        }
+    finally:
+        for path in image_paths:
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except OSError:
+                pass
+
+    _update_record(int(row["id"]), record, analysis, db_path)
+    status = store.derive_analysis_status(analysis)
+    title = str(item.get("商品标题", ""))[:40]
+    if status == "success":
+        print(f"[单条重分析] 成功: {title}", flush=True)
+        _append_task_log(task_name, f"[单条重分析] 成功: {title}", db_path)
+        if analysis.get("is_recommended"):
+            try:
+                await send_ntfy_notification(item, analysis.get("reason", "无"))
+                notified = True
+            except Exception:
+                pass
+    else:
+        print(f"[单条重分析] 失败: {title} - {analysis.get('reason', '')}", flush=True)
+        _append_task_log(
+            task_name,
+            f"[单条重分析] 失败: {title} - {analysis.get('reason', '')}",
+            db_path,
+        )
+
+    return {
+        "filename": filename,
+        "item_id": str(item_id),
+        "status": status,
+        "is_recommended": bool(analysis.get("is_recommended")),
+        "reason": str(analysis.get("reason") or ""),
+        "notified": notified,
+    }

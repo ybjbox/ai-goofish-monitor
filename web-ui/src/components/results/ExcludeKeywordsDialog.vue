@@ -9,11 +9,15 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from '@/components/ui/toast'
 import {
+  deleteResultItemsByIds,
   getExcludeKeywords,
+  previewCleanupByExclude,
   saveExcludeKeywords,
   suggestExcludeKeywords,
+  type CleanupPreviewItem,
   type ExcludeKeywordSuggestion,
 } from '@/api/aiRate'
+import CleanupPreviewList from '@/components/common/CleanupPreviewList.vue'
 
 const props = defineProps<{
   open: boolean
@@ -23,17 +27,22 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
   (e: 'updated', count: number, enabled: boolean): void
+  (e: 'cleaned'): void
 }>()
 
 const loading = ref(false)
 const saving = ref(false)
 const suggesting = ref(false)
+const scanningOld = ref(false)
+const cleaningOld = ref(false)
 const taskName = ref('')
 const enabled = ref(true)
 const keywordsText = ref('')
 const suggestions = ref<ExcludeKeywordSuggestion[]>([])
 const selectedSuggestions = ref<string[]>([])
 const suggestSummary = ref('')
+const cleanupPreviewItems = ref<CleanupPreviewItem[] | null>(null)
+const cleanupTotalMatched = ref(0)
 
 const parsedKeywords = computed(() =>
   Array.from(
@@ -52,6 +61,8 @@ async function loadRule() {
   suggestions.value = []
   selectedSuggestions.value = []
   suggestSummary.value = ''
+  cleanupPreviewItems.value = null
+  cleanupTotalMatched.value = 0
   try {
     const rule = await getExcludeKeywords(props.filename)
     taskName.value = rule.task_name
@@ -84,6 +95,8 @@ async function handleSuggest() {
   suggestions.value = []
   selectedSuggestions.value = []
   suggestSummary.value = ''
+  cleanupPreviewItems.value = null
+  cleanupTotalMatched.value = 0
   try {
     const res = await suggestExcludeKeywords(props.filename, 150)
     suggestions.value = res.suggestions || []
@@ -128,6 +141,46 @@ async function handleSave(okMsg = '前置排除词已保存') {
     toast({ title: '保存前置排除词失败', description: e.message, variant: 'destructive' })
   } finally {
     saving.value = false
+  }
+}
+
+async function handleScanOldMatches() {
+  if (!props.filename) return
+  if (!parsedKeywords.value.length) {
+    toast({ title: '请先添加至少一个排除词再扫描', variant: 'destructive' })
+    return
+  }
+  scanningOld.value = true
+  try {
+    const res = await previewCleanupByExclude(props.filename, parsedKeywords.value)
+    cleanupPreviewItems.value = res.items
+    cleanupTotalMatched.value = res.total_matched
+    if (!res.items.length) {
+      toast({ title: '库中没有命中当前排除词的历史商品' })
+    }
+  } catch (e: any) {
+    toast({ title: '扫描历史记录失败', description: e.message, variant: 'destructive' })
+  } finally {
+    scanningOld.value = false
+  }
+}
+
+async function handleConfirmCleanup(rowIds: number[], compactAfter: boolean) {
+  if (!rowIds.length) return
+  cleaningOld.value = true
+  try {
+    const res = await deleteResultItemsByIds(rowIds, compactAfter)
+    const compactText = res.compact_info
+      ? `，数据库已压缩至 ${res.compact_info.after_mb} MB（回收 ${res.compact_info.saved_mb} MB）`
+      : ''
+    toast({ title: `已删除 ${res.deleted_count} 条老垃圾记录${compactText}` })
+    cleanupPreviewItems.value = null
+    cleanupTotalMatched.value = 0
+    emit('cleaned')
+  } catch (e: any) {
+    toast({ title: '清理记录失败', description: e.message, variant: 'destructive' })
+  } finally {
+    cleaningOld.value = false
   }
 }
 </script>
@@ -231,6 +284,35 @@ async function handleSave(okMsg = '前置排除词已保存') {
             v-model="keywordsText"
             rows="5"
             placeholder="例如：&#10;显卡&#10;鱼竿&#10;36码&#10;樱花粉"
+          />
+        </div>
+
+        <!-- 区块 C：清理库中已命中的老垃圾（先列表预览并支持逐条剔除保留） -->
+        <div class="space-y-2.5 rounded-lg border bg-slate-50/70 p-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-sm font-medium text-gray-900">清理已入库的老垃圾商品</div>
+              <div class="text-xs text-gray-500">
+                按上方排除词扫描以前抓进库里的老记录，列出明细供你逐条剔除/确认后再删除
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="scanningOld || cleaningOld || !parsedKeywords.length"
+              @click="handleScanOldMatches"
+            >
+              {{ scanningOld ? '扫描中…' : '🔍 扫描命中老记录' }}
+            </Button>
+          </div>
+
+          <CleanupPreviewList
+            v-if="cleanupPreviewItems !== null"
+            :items="cleanupPreviewItems"
+            :total-matched="cleanupTotalMatched"
+            :busy="cleaningOld"
+            @confirm-delete="handleConfirmCleanup"
+            @cancel="cleanupPreviewItems = null"
           />
         </div>
       </div>

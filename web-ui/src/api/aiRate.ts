@@ -157,3 +157,103 @@ export const suggestExcludeKeywords = (
   maxItems = 150,
 ): Promise<ExcludeKeywordSuggestResponse> =>
   http(`/api/results/${filename}/exclude-keywords/suggest?max_items=${maxItems}`, json('POST'))
+
+export interface CleanupPreviewItem {
+  row_id: number
+  item_id: string
+  result_filename: string
+  task_name: string
+  title: string
+  price_display: string
+  crawl_time: string
+  is_recommended: boolean
+  reason_tag: string
+}
+
+export interface DbStats {
+  db_path: string
+  file_size_mb: number
+  wal_size_mb: number
+  used_size_mb: number
+  reclaimable_mb: number
+  result_items_count: number
+  recommended_count: number
+  price_snapshots_count: number
+}
+
+export interface DbCompactResult {
+  before_mb: number
+  after_mb: number
+  saved_mb: number
+  stats: DbStats
+}
+
+export interface ExcludeCleanupPreviewResponse {
+  filename: string
+  task_name: string
+  keywords_used: string[]
+  total_matched: number
+  recommended_matched: number
+  items: CleanupPreviewItem[]
+}
+
+export interface AgeCleanupPreviewResponse {
+  days: number
+  cutoff: string
+  include_recommended: boolean
+  total_matched: number
+  preview_count: number
+  recommended_matched: number
+  items: CleanupPreviewItem[]
+}
+
+export const getDbStats = (): Promise<DbStats> => http('/api/db/stats')
+
+export const compactDatabase = (): Promise<DbCompactResult> =>
+  http('/api/db/compact', json('POST'))
+
+export const previewCleanupByExclude = (
+  filename: string,
+  keywords?: string[],
+): Promise<ExcludeCleanupPreviewResponse> =>
+  http(
+    `/api/results/${filename}/exclude-keywords/preview-cleanup`,
+    json('POST', keywords ? { keywords } : {}),
+  )
+
+export const previewCleanupByAge = (payload: {
+  days: number
+  include_recommended?: boolean
+  filename?: string | null
+  limit?: number
+}): Promise<AgeCleanupPreviewResponse> =>
+  http('/api/db/cleanup/preview-by-age', json('POST', payload))
+
+export const deleteResultItemsByIds = (
+  rowIds: number[],
+  compactAfter = false,
+): Promise<{
+  deleted_count: number
+  compacted: boolean
+  compact_info?: DbCompactResult | null
+  stats: DbStats
+}> =>
+  http('/api/db/cleanup/delete-ids', json('POST', { row_ids: rowIds, compact_after: compactAfter }))
+
+export const reanalyzeSingleItem = (
+  filename: string,
+  itemId: string,
+): Promise<{
+  filename: string
+  item_id: string
+  status: string
+  is_recommended: boolean
+  reason: string
+  notified: boolean
+}> => http(`/api/results/${filename}/items/${encodeURIComponent(itemId)}/reanalyze`, json('POST'))
+
+export const deleteSingleResultItem = (
+  filename: string,
+  itemId: string,
+): Promise<{ message: string; item_id: string }> =>
+  http(`/api/results/${filename}/items/${encodeURIComponent(itemId)}`, json('DELETE'))

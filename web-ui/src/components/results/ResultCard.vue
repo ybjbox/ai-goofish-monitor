@@ -10,16 +10,19 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import Badge from '@/components/ui/badge/Badge.vue'
-import { ExternalLink, TrendingUp, TrendingDown, Info, User, Clock, CheckCircle2, XCircle, AlertCircle, EyeOff, Eye } from 'lucide-vue-next'
+import { ExternalLink, TrendingUp, TrendingDown, Info, User, Clock, CheckCircle2, XCircle, AlertCircle, EyeOff, Eye, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { formatDateTime } from '@/i18n'
 
 interface Props {
   item: ResultItem
+  isReanalyzing?: boolean
 }
 
 const props = defineProps<Props>()
 const emit = defineEmits<{
   (e: 'toggle-block', item: ResultItem): void
+  (e: 'reanalyze-item', item: ResultItem): void
+  (e: 'delete-item', item: ResultItem): void
 }>()
 const { t } = useI18n()
 
@@ -50,6 +53,22 @@ const hiddenLabel = computed(() => {
 })
 
 const expanded = ref(false)
+const confirmDelete = ref(false)
+let confirmTimer: ReturnType<typeof setTimeout> | null = null
+
+function handleDeleteClick() {
+  if (confirmDelete.value) {
+    if (confirmTimer) clearTimeout(confirmTimer)
+    confirmDelete.value = false
+    emit('delete-item', props.item)
+    return
+  }
+  confirmDelete.value = true
+  if (confirmTimer) clearTimeout(confirmTimer)
+  confirmTimer = setTimeout(() => {
+    confirmDelete.value = false
+  }, 4000)
+}
 </script>
 
 <template>
@@ -183,9 +202,31 @@ const expanded = ref(false)
           <span>{{ crawlTime }}</span>
         </div>
       </div>
-      <a :href="info.商品链接" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1 text-primary font-bold hover:gap-1.5 transition-all">
-        {{ t('results.card.detail') }} <ExternalLink class="w-3 h-3" />
-      </a>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="inline-flex items-center gap-0.5 text-slate-500 hover:text-blue-600 disabled:opacity-40"
+          :disabled="props.isReanalyzing"
+          title="重新调用 AI 分析该商品"
+          @click="emit('reanalyze-item', props.item)"
+        >
+          <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': props.isReanalyzing }" />
+          <span>{{ props.isReanalyzing ? '分析中' : '重分析' }}</span>
+        </button>
+        <button
+          type="button"
+          class="inline-flex items-center gap-0.5 transition-colors"
+          :class="confirmDelete ? 'rounded bg-red-600 px-1.5 py-0.5 text-white font-medium' : 'text-slate-400 hover:text-red-600'"
+          title="删除该条记录"
+          @click="handleDeleteClick"
+        >
+          <Trash2 v-if="!confirmDelete" class="w-3 h-3" />
+          <span>{{ confirmDelete ? '确认删?' : '删除' }}</span>
+        </button>
+        <a :href="info.商品链接" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1 text-primary font-bold hover:gap-1.5 transition-all">
+          {{ t('results.card.detail') }} <ExternalLink class="w-3 h-3" />
+        </a>
+      </div>
     </CardFooter>
   </Card>
 </template>

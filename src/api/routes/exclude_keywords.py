@@ -3,9 +3,12 @@
 """
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from src.services.db_maintenance_service import preview_cleanup_by_exclude_keywords
 from src.services.exclude_keywords_service import (
     get_task_exclude_rule,
     resolve_task_name_for_result_file,
@@ -20,6 +23,10 @@ router = APIRouter(prefix="/api/results", tags=["exclude-keywords"])
 class ExcludeKeywordsPayload(BaseModel):
     keywords: list[str]
     enabled: bool = True
+
+
+class ExcludeCleanupPreviewPayload(BaseModel):
+    keywords: Optional[list[str]] = None
 
 
 @router.get("/{filename}/exclude-keywords")
@@ -57,3 +64,17 @@ async def post_suggest_exclude_keywords(
         return await suggest_exclude_keywords(filename, max_items=max_items)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/{filename}/exclude-keywords/preview-cleanup")
+async def post_preview_exclude_cleanup(
+    filename: str,
+    payload: Optional[ExcludeCleanupPreviewPayload] = None,
+):
+    """扫描已入库历史商品中命中前置排除词的记录，返回完整清单供用户勾选/剔除确认。"""
+    try:
+        validate_result_filename(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    kws = payload.keywords if payload is not None else None
+    return preview_cleanup_by_exclude_keywords(filename, keywords=kws)
