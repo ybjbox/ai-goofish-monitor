@@ -201,15 +201,15 @@ async function handleClearLogs() {
 </script>
 
 <template>
-  <div class="flex h-[calc(100vh-100px)] flex-col gap-3">
-    <div class="app-surface p-4">
-      <div class="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-        <div class="flex flex-col gap-4 lg:flex-row lg:items-center">
-          <h1 class="text-2xl font-bold text-gray-800">{{ t('logs.title') }}</h1>
-          <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Label class="text-sm text-gray-600">{{ t('logs.task') }}</Label>
+  <div class="flex min-h-[calc(100vh-100px)] lg:h-[calc(100vh-100px)] flex-col gap-3">
+    <div class="app-surface p-3 sm:p-4">
+      <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div class="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:gap-4">
+          <h1 class="text-xl sm:text-2xl font-bold text-gray-800">{{ t('logs.title') }}</h1>
+          <div class="flex items-center gap-2">
+            <Label class="shrink-0 text-sm text-gray-600">{{ t('logs.task') }}</Label>
             <Select v-model="selectedTaskId">
-              <SelectTrigger class="w-full sm:w-[260px]">
+              <SelectTrigger class="flex-1 sm:w-[240px]">
                 <SelectValue :placeholder="t('logs.selectTask')" />
               </SelectTrigger>
               <SelectContent>
@@ -221,40 +221,43 @@ async function handleClearLogs() {
           </div>
         </div>
 
-        <div class="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-end">
-          <div class="flex items-center space-x-2" title="隐藏图片下载、等待延迟和已存在跳过等刷屏细节，只看关键进度与结果">
-            <Switch
-              id="concise-mode"
-              :model-value="conciseMode"
-              @update:model-value="(v: boolean) => (conciseMode = Boolean(v))"
-            />
-            <Label for="concise-mode" class="cursor-pointer">精简视图</Label>
-            <span v-if="conciseMode && parsedView.hiddenCount > 0" class="text-xs text-gray-500">
-              （已折叠 {{ parsedView.hiddenCount }} 行）
-            </span>
+        <div class="flex flex-wrap items-center justify-between gap-2.5 xl:justify-end">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div class="flex items-center space-x-1.5" title="隐藏图片下载、等待延迟和已存在跳过等刷屏细节，只看关键进度与结果">
+              <Switch
+                id="concise-mode"
+                :model-value="conciseMode"
+                @update:model-value="(v: boolean) => (conciseMode = Boolean(v))"
+              />
+              <Label for="concise-mode" class="cursor-pointer text-xs sm:text-sm">精简视图</Label>
+              <span v-if="conciseMode && parsedView.hiddenCount > 0" class="text-[11px] text-gray-500">
+                (-{{ parsedView.hiddenCount }}行)
+              </span>
+            </div>
+
+            <div class="flex items-center space-x-1.5">
+              <Switch id="auto-refresh" :model-value="isAutoRefresh" @update:model-value="toggleAutoRefresh" />
+              <Label for="auto-refresh" class="text-xs sm:text-sm">{{ t('logs.autoRefresh') }}</Label>
+            </div>
+
+            <div class="flex items-center space-x-1.5">
+              <Switch
+                id="auto-scroll"
+                :model-value="autoScroll"
+                @update:model-value="(v: boolean) => (autoScroll = Boolean(v))"
+              />
+              <Label for="auto-scroll" class="text-xs sm:text-sm">{{ t('logs.autoScroll') }}</Label>
+            </div>
           </div>
 
-          <Button variant="outline" size="sm" :disabled="!selectedTaskId" @click="handleManualRefresh">
-            {{ t('common.refresh') }}
-          </Button>
-
-          <div class="flex items-center space-x-2">
-            <Switch id="auto-refresh" :model-value="isAutoRefresh" @update:model-value="toggleAutoRefresh" />
-            <Label for="auto-refresh">{{ t('logs.autoRefresh') }}</Label>
+          <div class="flex items-center gap-2">
+            <Button variant="outline" size="sm" :disabled="!selectedTaskId" @click="handleManualRefresh">
+              {{ t('common.refresh') }}
+            </Button>
+            <Button variant="destructive" size="sm" :disabled="!selectedTaskId" @click="openClearDialog">
+              {{ t('logs.clearLogs') }}
+            </Button>
           </div>
-
-          <div class="flex items-center space-x-2">
-            <Switch
-              id="auto-scroll"
-              :model-value="autoScroll"
-              @update:model-value="(v: boolean) => (autoScroll = Boolean(v))"
-            />
-            <Label for="auto-scroll">{{ t('logs.autoScroll') }}</Label>
-          </div>
-
-          <Button variant="destructive" size="sm" :disabled="!selectedTaskId" @click="openClearDialog">
-            {{ t('logs.clearLogs') }}
-          </Button>
         </div>
       </div>
     </div>
@@ -262,12 +265,12 @@ async function handleClearLogs() {
     <!-- 顶部本轮实时进度看板 -->
     <LogProgressBar :summary="summary" />
 
-    <Card class="app-surface flex flex-1 flex-col overflow-hidden border-none">
-      <CardContent class="flex-1 p-0 relative">
+    <Card class="app-surface flex flex-1 min-h-[420px] lg:min-h-[260px] flex-col overflow-hidden border-none">
+      <CardContent class="flex-1 min-h-[420px] lg:min-h-0 p-0 relative">
         <div
           ref="logContainer"
           @scroll="handleScroll"
-          class="absolute inset-0 p-4 bg-gray-950 font-mono text-[13px] leading-relaxed overflow-auto"
+          class="absolute inset-0 p-3 sm:p-4 bg-gray-950 font-mono text-xs sm:text-[13px] leading-relaxed overflow-auto"
         >
           <div v-if="!parsedView.visible.length" class="text-gray-500">
             {{ logs ? '当前加载片段均为已折叠的冗余日志，可向上滚动加载更多或关闭「精简视图」查看原始日志。' : '暂无日志内容。' }}
