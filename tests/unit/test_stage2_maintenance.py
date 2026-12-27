@@ -133,3 +133,43 @@ def test_reanalyze_single_item(monkeypatch, stage2_db):
     assert res["notified"] is True
     stats = get_db_stats(stage2_db)
     assert stats["recommended_count"] == 2
+
+
+def test_reanalyze_background_runs_all_and_is_idempotent(monkeypatch, stage2_db):
+    import src.ai_handler as ai_handler
+    from src.services import reanalyze_service as svc
+
+    # 将 3 条记录标记为 failed
+    conn = sqlite3.connect(stage2_db)
+    conn.execute("UPDATE result_items SET analysis_status = 'failed' WHERE item_id IN ('item-1', 'item-2', 'item-4')")
+    conn.commit()
+    conn.close()
+
+    async def fake_ai(_record, _imgs, _prompt):
+        await asyncio.sleep(0.02)
+        return {"is_recommended": False, "reason": "后台重分析成功", "prompt_version": "v1"}
+
+    monkeypatch.setattr(ai_handler, "get_ai_analysis", fake_ai)
+    svc._REANALYZE_JOBS.clear()
+    svc._REANALYZE_TASKS.clear()
+
+    async def scenario():
+        started = await svc.start_reanalyze_background("xt6.jsonl", limit=200, db_path=stage2_db)
+        assert started["running"] is True
+        assert started["total"] == 3
+        assert started["already_running"] is False
+
+        # 重复启动应幂等返回已在运行，不会并发双跑
+        dup = await svc.start_reanalyze_background("xt6.jsonl", limit=200, db_path=stage2_db)
+        assert dup["already_running"] is True
+        assert dup["running"] is True
+
+        await svc._REANALYZE_TASKS["xt6.jsonl"]
+        done = svc.get_reanalyze_status("xt6.jsonl", db_path=stage2_db)
+        assert done["running"] is False
+        assert done["status"] == "completed"
+        assert done["done"] == 3
+        assert done["succeeded"] == 3
+        assert done["remaining_failed"] == 0
+
+    asyncio.run(scenario())

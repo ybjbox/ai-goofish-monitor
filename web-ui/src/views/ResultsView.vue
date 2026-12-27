@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useResults } from '@/composables/useResults'
 import ResultsFilterBar from '@/components/results/ResultsFilterBar.vue'
@@ -20,8 +20,11 @@ import {
   deleteSingleResultItem,
   getExcludeKeywords,
   getFailedCount,
-  reanalyzeFailed,
+  getReanalyzeStatus,
   reanalyzeSingleItem,
+  startReanalyzeBackground,
+  stopReanalyzeBackground,
+  type ReanalyzeStatus,
 } from '@/api/aiRate'
 import ExcludeKeywordsDialog from '@/components/results/ExcludeKeywordsDialog.vue'
 import ItemDetailDialog from '@/components/results/ItemDetailDialog.vue'
@@ -48,7 +51,6 @@ const {
   isFileOptionsReady,
 } = useResults()
 
-const REANALYZE_BATCH_SIZE = 3
 const failedCount = ref(0)
 const excludeKeywordsCount = ref(0)
 const excludeKeywordsEnabled = ref(true)
@@ -70,25 +72,102 @@ const reanalyzeProgress = ref({
   stillFailed: 0,
   notified: 0,
 })
+let reanalyzePollTimer: number | null = null
+let lastPolledDone = -1
+
+function clearReanalyzePollTimer() {
+  if (reanalyzePollTimer !== null) {
+    clearInterval(reanalyzePollTimer)
+    reanalyzePollTimer = null
+  }
+}
+
+function applyReanalyzeStatus(status: ReanalyzeStatus) {
+  failedCount.value = status.remaining_failed
+  isReanalyzing.value = status.running
+  stopReanalyzeRequested.value = status.stop_requested
+  reanalyzeProgress.value = {
+    done: status.done,
+    total: status.total,
+    succeeded: status.succeeded,
+    stillFailed: status.still_failed,
+    notified: status.notified,
+  }
+}
+
+function startPollingReanalyze(targetFile: string) {
+  clearReanalyzePollTimer()
+  reanalyzePollTimer = window.setInterval(async () => {
+    if (selectedFile.value !== targetFile) {
+      clearReanalyzePollTimer()
+      return
+    }
+    try {
+      const st = await getReanalyzeStatus(targetFile)
+      const prevDone = lastPolledDone
+      lastPolledDone = st.done
+      applyReanalyzeStatus(st)
+      if (st.done !== prevDone && st.done > 0) {
+        await refreshResults()
+      }
+      if (!st.running) {
+        clearReanalyzePollTimer()
+        await refreshResults()
+        const suffix = st.status === 'stopped' && st.message ? `（${st.message}）` : ''
+        toast({
+          title: `后台重新分析结束${suffix}：成功 ${st.succeeded}，仍失败 ${st.still_failed}，剩余失败 ${st.remaining_failed}`,
+        })
+      }
+    } catch {
+      // 忽略偶发轮询网络波动
+    }
+  }, 2000)
+}
 
 watch(selectedFile, async (file) => {
+  clearReanalyzePollTimer()
+  lastPolledDone = -1
   if (!file) {
     failedCount.value = 0
+    isReanalyzing.value = false
+    stopReanalyzeRequested.value = false
     excludeKeywordsCount.value = 0
     excludeKeywordsEnabled.value = true
     return
   }
-  const [fc, rule] = await Promise.all([
-    getFailedCount(file).catch(() => 0),
+  const [st, rule] = await Promise.all([
+    getReanalyzeStatus(file).catch(() => null),
     getExcludeKeywords(file).catch(() => null),
   ])
-  failedCount.value = fc
+  if (st) {
+    applyReanalyzeStatus(st)
+    lastPolledDone = st.done
+    if (st.running) {
+      startPollingReanalyze(file)
+    }
+  } else {
+    failedCount.value = await getFailedCount(file).catch(() => 0)
+    isReanalyzing.value = false
+    stopReanalyzeRequested.value = false
+  }
   excludeKeywordsCount.value = (rule?.keywords?.length ?? 0) + (rule?.include_keywords?.length ?? 0)
   excludeKeywordsEnabled.value = Boolean(rule?.enabled || rule?.include_enabled)
 }, { immediate: true })
 
-function handleStopReanalyze() {
+onUnmounted(() => {
+  // 仅停止前端轮询，后端重分析任务不受页面切换/关闭影响，继续执行
+  clearReanalyzePollTimer()
+})
+
+async function handleStopReanalyze() {
+  if (!selectedFile.value || !isReanalyzing.value) return
   stopReanalyzeRequested.value = true
+  try {
+    const st = await stopReanalyzeBackground(selectedFile.value)
+    applyReanalyzeStatus(st)
+  } catch (e) {
+    toast({ title: '停止请求失败', description: (e as Error).message, variant: 'destructive' })
+  }
 }
 
 async function handleReanalyzeSingleItem(item: ResultItem) {
@@ -129,59 +208,24 @@ async function handleDeleteSingleItem(item: ResultItem) {
 async function handleReanalyze() {
   if (!selectedFile.value || isReanalyzing.value) return
   const targetFile = selectedFile.value
-  const initialTotal = failedCount.value
-  if (initialTotal <= 0) return
+  if (failedCount.value <= 0) return
 
-  isReanalyzing.value = true
-  stopReanalyzeRequested.value = false
-  reanalyzeProgress.value = {
-    done: 0,
-    total: initialTotal,
-    succeeded: 0,
-    stillFailed: 0,
-    notified: 0,
-  }
-
-  let stoppedEarlyReason = ''
   try {
-    while (!stopReanalyzeRequested.value && failedCount.value > 0) {
-      const remainingBudget = Math.max(1, initialTotal - reanalyzeProgress.value.done)
-      const batchLimit = Math.min(REANALYZE_BATCH_SIZE, failedCount.value, remainingBudget)
-      const result = await reanalyzeFailed(targetFile, batchLimit)
-
-      reanalyzeProgress.value.done += result.selected
-      reanalyzeProgress.value.succeeded += result.succeeded
-      reanalyzeProgress.value.stillFailed += result.still_failed
-      reanalyzeProgress.value.notified += result.notified
-      failedCount.value = result.remaining_failed
+    const st = await startReanalyzeBackground(targetFile, 200)
+    applyReanalyzeStatus(st)
+    lastPolledDone = st.done
+    if (st.running) {
+      toast({
+        title: `已在后台启动重新分析（共 ${st.total} 条）`,
+        description: '可自由切换去「运行日志」看进度或关闭页面，后端会自动跑完。',
+      })
+      startPollingReanalyze(targetFile)
+    } else {
       await refreshResults()
-
-      if (result.selected === 0 || result.remaining_failed === 0) {
-        break
-      }
-      if (result.succeeded === 0) {
-        stoppedEarlyReason = '当前批次全部失败，已停止后续重试'
-        break
-      }
-      if (reanalyzeProgress.value.done >= initialTotal) {
-        break
-      }
+      toast({ title: st.message || '没有待重新分析的失败记录' })
     }
-
-    const p = reanalyzeProgress.value
-    const suffix = stopReanalyzeRequested.value
-      ? '（已手动停止）'
-      : stoppedEarlyReason
-        ? `（${stoppedEarlyReason}）`
-        : ''
-    toast({
-      title: `重新分析结束${suffix}：成功 ${p.succeeded}，仍失败 ${p.stillFailed}，剩余失败 ${failedCount.value}`,
-    })
   } catch (e) {
-    toast({ title: '重新分析失败', description: (e as Error).message, variant: 'destructive' })
-  } finally {
-    isReanalyzing.value = false
-    stopReanalyzeRequested.value = false
+    toast({ title: '启动后台重新分析失败', description: (e as Error).message, variant: 'destructive' })
   }
 }
 
@@ -309,14 +353,14 @@ async function handleSaveBlacklistRules() {
       <template v-if="failedCount > 0 || isReanalyzing">
         <span class="text-sm text-amber-700">
           <template v-if="isReanalyzing">
-            正在分批重新分析：{{ reanalyzeProgress.done }}/{{ reanalyzeProgress.total }}（成功 {{ reanalyzeProgress.succeeded }}，仍失败 {{ reanalyzeProgress.stillFailed }}）
+            后台重分析中：{{ reanalyzeProgress.done }}/{{ reanalyzeProgress.total }}（成功 {{ reanalyzeProgress.succeeded }}，仍失败 {{ reanalyzeProgress.stillFailed }}，切页不中断）
           </template>
           <template v-else>
             有 {{ failedCount }} 条商品 AI 分析失败
           </template>
         </span>
         <Button variant="outline" size="sm" :disabled="isReanalyzing" @click="handleReanalyze">
-          {{ isReanalyzing ? '分批重分析中…' : `重新分析失败项 (${failedCount})` }}
+          {{ isReanalyzing ? '后台重分析中…' : `重新分析失败项 (${failedCount})` }}
         </Button>
         <Button
           v-if="isReanalyzing"
@@ -325,7 +369,7 @@ async function handleSaveBlacklistRules() {
           :disabled="stopReanalyzeRequested"
           @click="handleStopReanalyze"
         >
-          {{ stopReanalyzeRequested ? '将在本批结束后停止…' : '停止' }}
+          {{ stopReanalyzeRequested ? '将在当前条结束后停止…' : '停止' }}
         </Button>
       </template>
     </div>

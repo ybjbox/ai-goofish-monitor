@@ -28,14 +28,45 @@ async def get_failed_count(filename: str):
 
 
 @router.post("/{filename}/reanalyze")
-async def post_reanalyze(filename: str, limit: int = Query(20, ge=1, le=200)):
-    from src.services.reanalyze_service import reanalyze_failed
+async def post_reanalyze(
+    filename: str,
+    limit: int = Query(200, ge=1, le=500),
+    background: bool = Query(True),
+):
+    from src.services.reanalyze_service import (
+        reanalyze_failed,
+        start_reanalyze_background,
+    )
 
     try:
         validate_result_filename(filename)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    if background:
+        return await start_reanalyze_background(filename, limit=limit)
     return await reanalyze_failed(filename, limit=limit)
+
+
+@router.get("/{filename}/reanalyze/status")
+async def get_reanalyze_job_status(filename: str):
+    from src.services.reanalyze_service import get_reanalyze_status
+
+    try:
+        validate_result_filename(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return get_reanalyze_status(filename)
+
+
+@router.post("/{filename}/reanalyze/stop")
+async def post_stop_reanalyze(filename: str):
+    from src.services.reanalyze_service import stop_reanalyze_background
+
+    try:
+        validate_result_filename(filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return stop_reanalyze_background(filename)
 
 
 @router.post("/{filename}/items/{item_id}/reanalyze")

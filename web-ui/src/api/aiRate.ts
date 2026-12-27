@@ -78,13 +78,22 @@ export interface ExcludeKeywordSuggestResponse {
   message?: string
 }
 
-export interface ReanalyzeResult {
+export interface ReanalyzeStatus {
   filename: string
-  selected: number
+  running: boolean
+  stop_requested: boolean
+  status: 'idle' | 'running' | 'completed' | 'stopped' | 'failed'
+  total: number
+  done: number
   succeeded: number
   still_failed: number
   notified: number
   remaining_failed: number
+  current_title?: string
+  started_at?: string | null
+  finished_at?: string | null
+  message?: string
+  already_running?: boolean
 }
 
 export interface AiModel {
@@ -156,8 +165,15 @@ export const testAiModel = (payload: {
 
 export const getFailedCount = async (filename: string): Promise<number> =>
   (await http(`/api/results/${filename}/failed-count`)).failed_count
-export const reanalyzeFailed = (filename: string, limit = 20): Promise<ReanalyzeResult> =>
-  http(`/api/results/${filename}/reanalyze?limit=${limit}`, json('POST'))
+export const startReanalyzeBackground = (
+  filename: string,
+  limit = 200,
+): Promise<ReanalyzeStatus> =>
+  http(`/api/results/${filename}/reanalyze?limit=${limit}&background=true`, json('POST'))
+export const getReanalyzeStatus = (filename: string): Promise<ReanalyzeStatus> =>
+  http(`/api/results/${filename}/reanalyze/status`)
+export const stopReanalyzeBackground = (filename: string): Promise<ReanalyzeStatus> =>
+  http(`/api/results/${filename}/reanalyze/stop`, json('POST'))
 
 export const getExcludeKeywords = (filename: string): Promise<ExcludeKeywordsRule> =>
   http(`/api/results/${filename}/exclude-keywords`)
