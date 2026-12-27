@@ -32,6 +32,19 @@ export interface RateSettings {
   price_drop_reeval_enabled?: boolean
   price_drop_min_amount?: number
   price_drop_min_percent?: number
+  auto_reanalyze_enabled?: boolean
+  auto_reanalyze_interval_minutes?: number
+  auto_reanalyze_max_retries?: number
+  auto_reanalyze_batch_limit?: number
+  auto_reanalyze_status?: {
+    sweeping: boolean
+    last_run_at: string | null
+    last_selected: number
+    last_succeeded: number
+    last_still_failed: number
+    last_notified: number
+    last_summary: string
+  }
   today_count?: number
 }
 

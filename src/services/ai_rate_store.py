@@ -68,7 +68,11 @@ _SCHEMA = (
         max_items_per_run INTEGER NOT NULL DEFAULT 20,
         price_drop_reeval_enabled INTEGER NOT NULL DEFAULT 1,
         price_drop_min_amount REAL NOT NULL DEFAULT 10.0,
-        price_drop_min_percent REAL NOT NULL DEFAULT 2.0
+        price_drop_min_percent REAL NOT NULL DEFAULT 2.0,
+        auto_reanalyze_enabled INTEGER NOT NULL DEFAULT 1,
+        auto_reanalyze_interval_minutes INTEGER NOT NULL DEFAULT 30,
+        auto_reanalyze_max_retries INTEGER NOT NULL DEFAULT 3,
+        auto_reanalyze_batch_limit INTEGER NOT NULL DEFAULT 20
     )
     """,
     """
@@ -163,6 +167,10 @@ def env_default_settings() -> dict:
         "price_drop_reeval_enabled": _env_bool("PRICE_DROP_REEVAL_ENABLED", True),
         "price_drop_min_amount": max(0.0, _env_float("PRICE_DROP_MIN_AMOUNT", 10.0)),
         "price_drop_min_percent": max(0.0, _env_float("PRICE_DROP_MIN_PERCENT", 2.0)),
+        "auto_reanalyze_enabled": _env_bool("AUTO_REANALYZE_ENABLED", True),
+        "auto_reanalyze_interval_minutes": max(5, _env_int("AUTO_REANALYZE_INTERVAL_MINUTES", 30)),
+        "auto_reanalyze_max_retries": max(1, _env_int("AUTO_REANALYZE_MAX_RETRIES", 3)),
+        "auto_reanalyze_batch_limit": max(1, _env_int("AUTO_REANALYZE_BATCH_LIMIT", 20)),
     }
 
 
@@ -182,6 +190,10 @@ def _migrate_rate_settings(conn) -> None:
         ("price_drop_reeval_enabled", "INTEGER NOT NULL DEFAULT 1"),
         ("price_drop_min_amount", "REAL NOT NULL DEFAULT 10.0"),
         ("price_drop_min_percent", "REAL NOT NULL DEFAULT 2.0"),
+        ("auto_reanalyze_enabled", "INTEGER NOT NULL DEFAULT 1"),
+        ("auto_reanalyze_interval_minutes", "INTEGER NOT NULL DEFAULT 30"),
+        ("auto_reanalyze_max_retries", "INTEGER NOT NULL DEFAULT 3"),
+        ("auto_reanalyze_batch_limit", "INTEGER NOT NULL DEFAULT 20"),
     )
     for col_name, col_def in migrations:
         if col_name not in cols:
@@ -288,8 +300,10 @@ def _seed_settings(conn) -> None:
              slim_ai_payload, task_queue_enabled, max_concurrent_tasks,
              task_cooldown_min_seconds, task_cooldown_max_seconds, cron_jitter_seconds,
              max_items_per_run,
-             price_drop_reeval_enabled, price_drop_min_amount, price_drop_min_percent)
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             price_drop_reeval_enabled, price_drop_min_amount, price_drop_min_percent,
+             auto_reanalyze_enabled, auto_reanalyze_interval_minutes,
+             auto_reanalyze_max_retries, auto_reanalyze_batch_limit)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (s["rpm"], s["tpm"], s["concurrency"], s["max_images"],
          s["retry_base_delay"], s["daily_limit"], s["queue_timeout_seconds"],
@@ -303,7 +317,11 @@ def _seed_settings(conn) -> None:
          s["max_items_per_run"],
          1 if s["price_drop_reeval_enabled"] else 0,
          s["price_drop_min_amount"],
-         s["price_drop_min_percent"]),
+         s["price_drop_min_percent"],
+         1 if s["auto_reanalyze_enabled"] else 0,
+         s["auto_reanalyze_interval_minutes"],
+         s["auto_reanalyze_max_retries"],
+         s["auto_reanalyze_batch_limit"]),
     )
 
 
@@ -459,6 +477,10 @@ def get_settings(db_path: str | None = None) -> dict:
         "price_drop_reeval_enabled": bool(row["price_drop_reeval_enabled"]) if "price_drop_reeval_enabled" in keys else True,
         "price_drop_min_amount": float(row["price_drop_min_amount"]) if "price_drop_min_amount" in keys else 10.0,
         "price_drop_min_percent": float(row["price_drop_min_percent"]) if "price_drop_min_percent" in keys else 2.0,
+        "auto_reanalyze_enabled": bool(row["auto_reanalyze_enabled"]) if "auto_reanalyze_enabled" in keys else True,
+        "auto_reanalyze_interval_minutes": int(row["auto_reanalyze_interval_minutes"]) if "auto_reanalyze_interval_minutes" in keys else 30,
+        "auto_reanalyze_max_retries": int(row["auto_reanalyze_max_retries"]) if "auto_reanalyze_max_retries" in keys else 3,
+        "auto_reanalyze_batch_limit": int(row["auto_reanalyze_batch_limit"]) if "auto_reanalyze_batch_limit" in keys else 20,
     }
 
 
@@ -469,6 +491,7 @@ def update_settings(data: dict, db_path: str | None = None) -> dict:
         "slim_ai_payload",
         "task_queue_enabled",
         "price_drop_reeval_enabled",
+        "auto_reanalyze_enabled",
     }
     allowed = (
         "rpm", "tpm", "concurrency", "max_images", "retry_base_delay",
@@ -479,6 +502,8 @@ def update_settings(data: dict, db_path: str | None = None) -> dict:
         "max_items_per_run",
         "price_drop_reeval_enabled", "price_drop_min_amount",
         "price_drop_min_percent",
+        "auto_reanalyze_enabled", "auto_reanalyze_interval_minutes",
+        "auto_reanalyze_max_retries", "auto_reanalyze_batch_limit",
     )
     fields = [f for f in allowed if f in data]
     if fields:

@@ -43,6 +43,10 @@ class SettingsPayload(BaseModel):
     price_drop_reeval_enabled: Optional[bool] = None
     price_drop_min_amount: Optional[float] = Field(default=None, ge=0)
     price_drop_min_percent: Optional[float] = Field(default=None, ge=0)
+    auto_reanalyze_enabled: Optional[bool] = None
+    auto_reanalyze_interval_minutes: Optional[int] = Field(default=None, ge=5, le=1440)
+    auto_reanalyze_max_retries: Optional[int] = Field(default=None, ge=1, le=20)
+    auto_reanalyze_batch_limit: Optional[int] = Field(default=None, ge=1, le=200)
 
 
 class ModelPayload(BaseModel):
@@ -85,8 +89,11 @@ class TestModelPayload(BaseModel):
 
 @router.get("/settings")
 async def get_rate_settings():
+    from src.services.auto_reanalyze_service import auto_reanalyze_worker
+
     settings = store.get_settings()
     settings["today_count"] = store.daily_count("env-default")
+    settings["auto_reanalyze_status"] = auto_reanalyze_worker.get_status()
     return settings
 
 

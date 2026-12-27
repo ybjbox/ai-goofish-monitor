@@ -588,6 +588,51 @@ async function moveModel(index: number, delta: number) {
           </div>
         </div>
         <Button size="sm" :disabled="busy" @click="saveSettings">保存限速参数</Button>
+
+        <!-- AI 失败自动重试配置 -->
+        <div class="border-t pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <div class="text-sm font-medium text-gray-900">🔄 AI 分析失败自动重试（0 闲鱼风控风险）</div>
+              <div class="text-xs text-gray-500">
+                后台定期用已存档图片自动补跑网络抖动导致的失败记录（失败冷静 10 分钟后再试，连续 5 条失败自动熔断），补跑命中推荐自动补发通知
+              </div>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <Switch
+                :model-value="settings.auto_reanalyze_enabled !== false"
+                :disabled="busy"
+                @update:model-value="(v: boolean) => run(async () => { await updateRateSettings({ auto_reanalyze_enabled: Boolean(v) }) }, v ? '已开启 AI 失败自动重试' : '已关闭 AI 失败自动重试')"
+              />
+              <span :class="settings.auto_reanalyze_enabled !== false ? 'text-emerald-700 font-medium' : 'text-gray-400'">
+                {{ settings.auto_reanalyze_enabled !== false ? '已开启' : '已关闭' }}
+              </span>
+            </div>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="grid gap-1">
+              <Label class="text-xs text-gray-600">巡检间隔（分钟）</Label>
+              <Input v-model.number="settings.auto_reanalyze_interval_minutes" type="number" min="5" max="1440" />
+            </div>
+            <div class="grid gap-1">
+              <Label class="text-xs text-gray-600">单条最多自动重试（次）</Label>
+              <Input v-model.number="settings.auto_reanalyze_max_retries" type="number" min="1" max="20" />
+            </div>
+            <div class="grid gap-1">
+              <Label class="text-xs text-gray-600">单次最多自动补跑（条）</Label>
+              <Input v-model.number="settings.auto_reanalyze_batch_limit" type="number" min="1" max="200" />
+            </div>
+            <div class="flex items-end justify-end">
+              <Button size="sm" :disabled="busy" @click="saveSettings">保存自动重试设置</Button>
+            </div>
+          </div>
+          <div v-if="settings.auto_reanalyze_status" class="mt-2 text-xs text-gray-500">
+            <span v-if="settings.auto_reanalyze_status.sweeping" class="text-blue-600 font-medium">
+              正在后台巡检补跑中…
+            </span>
+            <span v-else>{{ settings.auto_reanalyze_status.last_summary }}</span>
+          </div>
+        </div>
       </CardContent>
       <CardContent v-else class="py-6 text-sm text-gray-500">加载中…</CardContent>
     </Card>

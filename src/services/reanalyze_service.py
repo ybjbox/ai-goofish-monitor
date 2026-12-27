@@ -61,6 +61,82 @@ def failed_count(filename: str, db_path: str | None = None) -> int:
     return int(row["total"]) if row else 0
 
 
+def list_filenames_with_failed(db_path: str | None = None) -> list[str]:
+    """返回当前存在失败记录的结果文件名列表。"""
+    store.ensure_schema(db_path)
+    with sqlite_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT result_filename FROM result_items
+            WHERE analysis_status = 'failed' AND result_filename IS NOT NULL AND result_filename != ''
+            ORDER BY result_filename ASC
+            """
+        ).fetchall()
+    return [str(r["result_filename"]) for r in rows]
+
+
+def _parse_iso_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt.replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def select_auto_reanalyze_records(
+    filename: str,
+    *,
+    limit: int = 20,
+    max_retries: int = 3,
+    cooldown_minutes: int = 10,
+    now: datetime | None = None,
+    db_path: str | None = None,
+) -> list[dict]:
+    """筛出符合自动重分析条件的失败记录（未超重试上限且已过失败冷却期）。"""
+    store.ensure_schema(db_path)
+    ref_now = (now or datetime.now()).replace(tzinfo=None)
+    cooldown_sec = max(0, int(cooldown_minutes)) * 60
+    max_attempts = max(1, int(max_retries))
+
+    with sqlite_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, task_name, crawl_time, raw_json FROM result_items
+            WHERE result_filename = ? AND analysis_status = 'failed'
+            ORDER BY id ASC
+            """,
+            (filename,),
+        ).fetchall()
+
+    selected: list[dict] = []
+    for row in rows:
+        if len(selected) >= max(1, int(limit)):
+            break
+        try:
+            record = json.loads(row["raw_json"])
+        except json.JSONDecodeError:
+            continue
+        attempts = int(record.get("auto_reanalyze_attempts") or 0)
+        if attempts >= max_attempts:
+            continue
+        last_ts = _parse_iso_dt(record.get("auto_reanalyze_last_at")) or _parse_iso_dt(row["crawl_time"])
+        if last_ts is not None and cooldown_sec > 0:
+            age_sec = (ref_now - last_ts).total_seconds()
+            if age_sec < cooldown_sec:
+                continue
+        selected.append({
+            "row_id": row["id"],
+            "task_name": row["task_name"],
+            "record": record,
+        })
+    return selected
+
+
 def select_failed_records(filename: str, limit: int = 20,
                           db_path: str | None = None) -> list[dict]:
     store.ensure_schema(db_path)
@@ -187,6 +263,7 @@ async def _run_reanalyze_entries(
     selected: list[dict],
     *,
     job: dict | None = None,
+    is_auto: bool = False,
     db_path: str | None = None,
 ) -> dict:
     from src.ai_handler import download_all_images, get_ai_analysis, send_ntfy_notification
@@ -198,13 +275,14 @@ async def _run_reanalyze_entries(
     stopped_reason = ""
     total = len(selected)
     task_names = {e["task_name"] for e in selected if e.get("task_name")}
+    tag = "[自动重分析]" if is_auto else "[重新分析]"
 
     start_msg = (
-        f"[重新分析] 共 {total} 条失败记录待重分析（后台持续执行，可自由切换页面）"
+        f"{tag} 共 {total} 条失败记录待重分析（后台持续执行，可自由切换页面）"
         if job is not None
-        else f"[重新分析] 共 {total} 条失败记录待重分析"
+        else f"{tag} 共 {total} 条失败记录待重分析"
     )
-    print(f"[重新分析] {filename}: {start_msg.replace('[重新分析] ', '')}", flush=True)
+    print(f"{tag} {filename}: {start_msg.replace(f'{tag} ', '')}", flush=True)
     for task_name in task_names:
         _append_task_log(task_name, start_msg, db_path)
 
@@ -213,7 +291,7 @@ async def _run_reanalyze_entries(
             stopped_reason = "已手动停止"
             _log_reanalyze(
                 task_names,
-                f"[重新分析] 收到手动停止信号，已完成 {index - 1}/{total} 条",
+                f"{tag} 收到手动停止信号，已完成 {index - 1}/{total} 条",
                 db_path,
             )
             break
@@ -255,12 +333,20 @@ async def _run_reanalyze_entries(
                 except OSError:
                     pass
 
+        is_success = store.derive_analysis_status(analysis) == "success"
+        if is_success:
+            record.pop("auto_reanalyze_attempts", None)
+            record.pop("auto_reanalyze_last_at", None)
+        elif is_auto:
+            record["auto_reanalyze_attempts"] = int(record.get("auto_reanalyze_attempts") or 0) + 1
+            record["auto_reanalyze_last_at"] = datetime.now().isoformat()
+
         _update_record(entry["row_id"], record, analysis, db_path)
-        if store.derive_analysis_status(analysis) == "success":
+        if is_success:
             succeeded += 1
             consecutive_failures = 0
             verdict = "推荐" if analysis.get("is_recommended") else "不推荐"
-            line = f"[重新分析] ({index}/{total}) 成功({verdict}): {title}"
+            line = f"{tag} ({index}/{total}) 成功({verdict}): {title}"
             print(line, flush=True)
             _append_task_log(entry["task_name"], line, db_path)
             if analysis.get("is_recommended"):
@@ -272,8 +358,13 @@ async def _run_reanalyze_entries(
         else:
             still_failed += 1
             consecutive_failures += 1
+            attempt_suffix = (
+                f"（自动重试第 {record.get('auto_reanalyze_attempts')} 次）"
+                if is_auto
+                else ""
+            )
             line = (
-                f"[重新分析] ({index}/{total}) 仍失败: {title} - "
+                f"{tag} ({index}/{total}) 仍失败{attempt_suffix}: {title} - "
                 f"{analysis.get('reason', '')}"
             )
             print(line, flush=True)
@@ -288,16 +379,16 @@ async def _run_reanalyze_entries(
 
         if job is not None and consecutive_failures >= _CONSECUTIVE_FAIL_STOP_THRESHOLD:
             stopped_reason = f"连续 {_CONSECUTIVE_FAIL_STOP_THRESHOLD} 条失败，自动停止避免无效重试"
-            _log_reanalyze(task_names, f"[重新分析] {stopped_reason}", db_path)
+            _log_reanalyze(task_names, f"{tag} {stopped_reason}", db_path)
             break
 
     rem = failed_count(filename, db_path)
     suffix = f"（{stopped_reason}）" if stopped_reason else ""
     summary_line = (
-        f"[重新分析] 完成{suffix}: 成功 {succeeded}, 仍失败 {still_failed}, "
+        f"{tag} 完成{suffix}: 成功 {succeeded}, 仍失败 {still_failed}, "
         f"补发通知 {notified}, 库内剩余失败 {rem}"
     )
-    print(f"[重新分析] {filename} {summary_line.replace('[重新分析] ', '')}", flush=True)
+    print(f"{tag} {filename} {summary_line.replace(f'{tag} ', '')}", flush=True)
     for task_name in task_names:
         _append_task_log(task_name, summary_line, db_path)
 
@@ -323,6 +414,9 @@ async def start_reanalyze_background(
     filename: str,
     limit: int = 200,
     db_path: str | None = None,
+    *,
+    selected_override: list[dict] | None = None,
+    is_auto: bool = False,
 ) -> dict:
     """在后端异步启动批量重分析任务，立即返回状态；切换/关闭网页不中断。"""
     if _is_job_running(filename):
@@ -330,7 +424,11 @@ async def start_reanalyze_background(
         status["already_running"] = True
         return status
 
-    selected = select_failed_records(filename, limit=limit, db_path=db_path)
+    selected = (
+        selected_override
+        if selected_override is not None
+        else select_failed_records(filename, limit=limit, db_path=db_path)
+    )
     total = len(selected)
     if total == 0:
         _REANALYZE_JOBS[filename] = {
@@ -343,7 +441,7 @@ async def start_reanalyze_background(
             "succeeded": 0,
             "still_failed": 0,
             "notified": 0,
-            "remaining_failed": 0,
+            "remaining_failed": failed_count(filename, db_path),
             "current_title": "",
             "started_at": datetime.now().isoformat(),
             "finished_at": datetime.now().isoformat(),
@@ -356,6 +454,7 @@ async def start_reanalyze_background(
         "running": True,
         "stop_requested": False,
         "status": "running",
+        "is_auto": is_auto,
         "total": total,
         "done": 0,
         "succeeded": 0,
@@ -371,7 +470,9 @@ async def start_reanalyze_background(
 
     async def _runner() -> None:
         try:
-            await _run_reanalyze_entries(filename, selected, job=job, db_path=db_path)
+            await _run_reanalyze_entries(
+                filename, selected, job=job, is_auto=is_auto, db_path=db_path
+            )
         except Exception as exc:
             job["running"] = False
             job["status"] = "failed"
