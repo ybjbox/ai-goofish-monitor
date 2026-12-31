@@ -36,6 +36,10 @@ export interface RateSettings {
   auto_reanalyze_interval_minutes?: number
   auto_reanalyze_max_retries?: number
   auto_reanalyze_batch_limit?: number
+  snapshot_auto_cleanup_enabled?: boolean
+  snapshot_retention_days?: number
+  log_auto_trim_enabled?: boolean
+  log_max_size_mb?: number
   auto_reanalyze_status?: {
     sweeping: boolean
     last_run_at: string | null
@@ -225,6 +229,17 @@ export interface CleanupPreviewItem {
   reason_tag: string
 }
 
+export interface StorageMaintenanceStatus {
+  running: boolean
+  last_run_at: string | null
+  last_snapshots_deleted: number
+  last_compacted: boolean
+  last_saved_mb: number
+  last_logs_trimmed: number
+  last_logs_reclaimed_mb: number
+  last_summary: string
+}
+
 export interface DbStats {
   db_path: string
   file_size_mb: number
@@ -234,6 +249,10 @@ export interface DbStats {
   result_items_count: number
   recommended_count: number
   price_snapshots_count: number
+  snapshots_size_mb?: number | null
+  logs_total_mb?: number
+  logs_file_count?: number
+  maintenance_status?: StorageMaintenanceStatus
 }
 
 export interface DbCompactResult {
@@ -266,6 +285,30 @@ export const getDbStats = (): Promise<DbStats> => http('/api/db/stats')
 
 export const compactDatabase = (): Promise<DbCompactResult> =>
   http('/api/db/compact', json('POST'))
+
+export const cleanupOldSnapshots = (
+  days: number,
+  compactAfter = true,
+): Promise<{
+  keep_days: number
+  cutoff: string
+  deleted_count: number
+  compacted: boolean
+  compact_info?: DbCompactResult | null
+  stats: DbStats
+}> =>
+  http('/api/db/cleanup/snapshots', json('POST', { days, compact_after: compactAfter }))
+
+export const trimTaskLogs = (
+  maxMb = 5,
+  keepMb = 2,
+): Promise<{
+  trimmed_files: { file: string; before_mb: number; after_mb: number }[]
+  trimmed_count: number
+  reclaimed_mb: number
+  stats: DbStats
+}> =>
+  http('/api/db/cleanup/trim-logs', json('POST', { max_mb: maxMb, keep_mb: keepMb }))
 
 export const previewCleanupByExclude = (
   filename: string,

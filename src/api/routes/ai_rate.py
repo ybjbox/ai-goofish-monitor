@@ -47,6 +47,10 @@ class SettingsPayload(BaseModel):
     auto_reanalyze_interval_minutes: Optional[int] = Field(default=None, ge=5, le=1440)
     auto_reanalyze_max_retries: Optional[int] = Field(default=None, ge=1, le=20)
     auto_reanalyze_batch_limit: Optional[int] = Field(default=None, ge=1, le=200)
+    snapshot_auto_cleanup_enabled: Optional[bool] = None
+    snapshot_retention_days: Optional[int] = Field(default=None, ge=1, le=365)
+    log_auto_trim_enabled: Optional[bool] = None
+    log_max_size_mb: Optional[int] = Field(default=None, ge=1, le=50)
 
 
 class ModelPayload(BaseModel):

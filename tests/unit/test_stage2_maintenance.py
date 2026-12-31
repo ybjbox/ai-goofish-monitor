@@ -173,3 +173,55 @@ def test_reanalyze_background_runs_all_and_is_idempotent(monkeypatch, stage2_db)
         assert done["remaining_failed"] == 0
 
     asyncio.run(scenario())
+
+
+def test_snapshot_cleanup_log_trim_and_storage_worker(tmp_path):
+    from src.services.db_maintenance_service import (
+        cleanup_old_price_snapshots,
+        trim_oversized_task_logs,
+    )
+    from src.services.storage_maintenance_worker import StorageMaintenanceWorker
+
+    path = str(tmp_path / "storage.sqlite3")
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE price_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, snapshot_time TEXT NOT NULL, title TEXT)"
+    )
+    now = datetime(2026, 12, 31, 12, 0, 0)
+    old_ts = (now - timedelta(days=20)).isoformat()
+    recent_ts = (now - timedelta(days=3)).isoformat()
+    conn.execute("INSERT INTO price_snapshots (snapshot_time, title) VALUES (?, ?)", (old_ts, "old-1"))
+    conn.execute("INSERT INTO price_snapshots (snapshot_time, title) VALUES (?, ?)", (old_ts, "old-2"))
+    conn.execute("INSERT INTO price_snapshots (snapshot_time, title) VALUES (?, ?)", (recent_ts, "recent-1"))
+    conn.commit()
+    conn.close()
+
+    store._SCHEMA_READY.discard(path)
+    store.ensure_schema(path)
+
+    # 创建 1 个大日志（~200KB）和 1 个小日志（~1KB）
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir()
+    big_log = logs_dir / "big_0.log"
+    small_log = logs_dir / "small_1.log"
+    big_log.write_text(("2026-12-31 sample log line for trim test\n" * 6000), encoding="utf-8")
+    small_log.write_text("short log\n", encoding="utf-8")
+
+    # 直接测日志截断（max_mb=0.1 -> ~102KB 触发截断，保留完整行）
+    trim_res = trim_oversized_task_logs(max_mb=0.1, keep_mb=0.04, logs_dir=str(logs_dir))
+    assert trim_res["trimmed_count"] == 1
+    assert trim_res["trimmed_files"][0]["file"] == "big_0.log"
+    trimmed_text = big_log.read_text(encoding="utf-8")
+    assert "[日志自动瘦身]" in trimmed_text
+    assert small_log.read_text(encoding="utf-8") == "short log\n"
+
+    # 测自动空间守护 run_once：删除 20 天前的 2 条快照，保留 3 天前的 1 条
+    worker = StorageMaintenanceWorker()
+    status = worker.run_once(db_path=path, logs_dir=str(logs_dir), now=now)
+    assert status["last_snapshots_deleted"] == 2
+    assert "清理旧快照 2 条" in status["last_summary"]
+
+    # 再次清理应返回 0 条，确认最近 3 天的快照完好
+    res2 = cleanup_old_price_snapshots(keep_days=14, compact_after=True, db_path=path, now=now)
+    assert res2["deleted_count"] == 0
+    assert res2["stats"]["price_snapshots_count"] == 1

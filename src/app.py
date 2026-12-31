@@ -33,6 +33,7 @@ from src.services.scheduler_service import SchedulerService
 from src.services.task_log_cleanup_service import cleanup_task_logs
 from src.services.task_generation_service import TaskGenerationService
 from src.services.auto_reanalyze_service import auto_reanalyze_worker
+from src.services.storage_maintenance_worker import storage_maintenance_worker
 from src.infrastructure.persistence.sqlite_bootstrap import bootstrap_sqlite_storage
 from src.infrastructure.persistence.sqlite_task_repository import SqliteTaskRepository
 from src.infrastructure.config.settings import settings as app_settings
@@ -88,6 +89,7 @@ async def lifespan(app: FastAPI):
     await scheduler_service.reload_jobs(tasks_list)
     scheduler_service.start()
     auto_reanalyze_worker.start()
+    storage_maintenance_worker.start()
 
     print("应用启动完成")
 
@@ -95,6 +97,7 @@ async def lifespan(app: FastAPI):
 
     # 关闭时
     print("正在关闭应用...")
+    await storage_maintenance_worker.stop()
     await auto_reanalyze_worker.stop()
     scheduler_service.stop()
     await process_service.stop_all()

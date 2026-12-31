@@ -25,7 +25,23 @@ from src.services.exclude_keywords_service import (
 from src.services.result_blacklist_service import normalize_blacklist_keywords
 
 
-def get_db_stats(db_path: str | None = None) -> dict[str, Any]:
+def _get_logs_summary(logs_dir: str = "logs") -> tuple[float, int]:
+    """统计任务日志文件（logs/*.log）总体积（MB）与数量。"""
+    if not logs_dir or not os.path.isdir(logs_dir):
+        return 0.0, 0
+    total_bytes = 0
+    count = 0
+    try:
+        for entry in os.scandir(logs_dir):
+            if entry.is_file() and entry.name.endswith(".log"):
+                total_bytes += entry.stat().st_size
+                count += 1
+    except OSError:
+        pass
+    return round(total_bytes / (1024 * 1024), 2), count
+
+
+def get_db_stats(db_path: str | None = None, logs_dir: str = "logs") -> dict[str, Any]:
     path = db_path or get_database_path()
     file_bytes = os.path.getsize(path) if os.path.exists(path) else 0
     wal_path = f"{path}-wal"
@@ -45,6 +61,7 @@ def get_db_stats(db_path: str | None = None) -> dict[str, Any]:
         result_items_count = 0
         recommended_count = 0
         price_snapshots_count = 0
+        snapshots_size_mb: float | None = None
         if "result_items" in tables:
             row = conn.execute(
                 "SELECT COUNT(1), COALESCE(SUM(CASE WHEN is_recommended = 1 THEN 1 ELSE 0 END), 0)"
@@ -56,7 +73,20 @@ def get_db_stats(db_path: str | None = None) -> dict[str, Any]:
             price_snapshots_count = int(
                 conn.execute("SELECT COUNT(1) FROM price_snapshots").fetchone()[0] or 0
             )
+            try:
+                snap_bytes = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(pgsize), 0) FROM dbstat
+                    WHERE name = 'price_snapshots'
+                       OR name LIKE 'idx_snapshots_%'
+                       OR name LIKE 'sqlite_autoindex_price_snapshots%'
+                    """
+                ).fetchone()[0]
+                snapshots_size_mb = round(int(snap_bytes or 0) / (1024 * 1024), 2)
+            except sqlite3.Error:
+                snapshots_size_mb = None
 
+    logs_total_mb, logs_file_count = _get_logs_summary(logs_dir)
     reclaimable_bytes = freelist_count * page_size
     used_bytes = max(0, page_count * page_size - reclaimable_bytes)
     mb = 1024 * 1024
@@ -69,6 +99,9 @@ def get_db_stats(db_path: str | None = None) -> dict[str, Any]:
         "result_items_count": result_items_count,
         "recommended_count": recommended_count,
         "price_snapshots_count": price_snapshots_count,
+        "snapshots_size_mb": snapshots_size_mb,
+        "logs_total_mb": logs_total_mb,
+        "logs_file_count": logs_file_count,
     }
 
 
@@ -318,3 +351,97 @@ def delete_single_result_item(
         )
         conn.commit()
         return int(cur.rowcount or 0) > 0
+
+
+def cleanup_old_price_snapshots(
+    keep_days: int = 14,
+    compact_after: bool = False,
+    db_path: str | None = None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """清理早于 keep_days 天的旧价格走势快照（不影响 result_items 商品与推荐记录）。"""
+    safe_days = max(1, int(keep_days))
+    ref_now = now or datetime.now()
+    cutoff = (ref_now - timedelta(days=safe_days)).isoformat()
+
+    deleted = 0
+    with sqlite_connection(db_path) as conn:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='price_snapshots'"
+        ).fetchone()
+        if has_table:
+            cur = conn.execute(
+                "DELETE FROM price_snapshots WHERE snapshot_time < ?",
+                (cutoff,),
+            )
+            deleted = int(cur.rowcount or 0)
+            conn.commit()
+
+    compact_info = None
+    if compact_after and deleted > 0:
+        compact_info = compact_database(db_path)
+
+    return {
+        "keep_days": safe_days,
+        "cutoff": cutoff,
+        "deleted_count": deleted,
+        "compacted": bool(compact_info),
+        "compact_info": compact_info,
+        "stats": compact_info["stats"] if compact_info else get_db_stats(db_path),
+    }
+
+
+def trim_oversized_task_logs(
+    max_mb: float = 5.0,
+    keep_mb: float = 2.0,
+    logs_dir: str = "logs",
+) -> dict[str, Any]:
+    """将超过 max_mb 的任务日志文件（logs/*.log）按行边界截断，只保留最新约 keep_mb 内容。"""
+    max_bytes = max(1024 * 64, int(float(max_mb) * 1024 * 1024))
+    keep_bytes = max(1024 * 32, min(max_bytes // 2, int(float(keep_mb) * 1024 * 1024)))
+    trimmed_files: list[dict[str, Any]] = []
+    total_reclaimed_bytes = 0
+
+    if not logs_dir or not os.path.isdir(logs_dir):
+        return {"trimmed_files": [], "trimmed_count": 0, "reclaimed_mb": 0.0}
+
+    for entry in sorted(os.scandir(logs_dir), key=lambda e: e.name):
+        if not entry.is_file() or not entry.name.endswith(".log"):
+            continue
+        try:
+            orig_size = entry.stat().st_size
+            if orig_size <= max_bytes:
+                continue
+            with open(entry.path, "rb") as fh:
+                fh.seek(max(0, orig_size - keep_bytes))
+                tail = fh.read()
+            # 对齐到下一行开头，避免半截乱码
+            nl = tail.find(b"\n")
+            if nl != -1 and nl + 1 < len(tail):
+                tail = tail[nl + 1 :]
+            notice = (
+                f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] "
+                f"[日志自动瘦身] 原日志超过 {max_mb:g} MB，已保留最新约 {round(len(tail)/1024/1024, 2)} MB。\n"
+            ).encode("utf-8")
+            tmp_path = f"{entry.path}.trim.tmp"
+            with open(tmp_path, "wb") as out:
+                out.write(notice)
+                out.write(tail)
+            os.replace(tmp_path, entry.path)
+            new_size = os.path.getsize(entry.path)
+            saved = max(0, orig_size - new_size)
+            total_reclaimed_bytes += saved
+            trimmed_files.append({
+                "file": entry.name,
+                "before_mb": round(orig_size / (1024 * 1024), 2),
+                "after_mb": round(new_size / (1024 * 1024), 2),
+            })
+        except OSError:
+            continue
+
+    return {
+        "trimmed_files": trimmed_files,
+        "trimmed_count": len(trimmed_files),
+        "reclaimed_mb": round(total_reclaimed_bytes / (1024 * 1024), 2),
+    }

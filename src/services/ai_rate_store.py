@@ -72,7 +72,11 @@ _SCHEMA = (
         auto_reanalyze_enabled INTEGER NOT NULL DEFAULT 1,
         auto_reanalyze_interval_minutes INTEGER NOT NULL DEFAULT 30,
         auto_reanalyze_max_retries INTEGER NOT NULL DEFAULT 3,
-        auto_reanalyze_batch_limit INTEGER NOT NULL DEFAULT 20
+        auto_reanalyze_batch_limit INTEGER NOT NULL DEFAULT 20,
+        snapshot_auto_cleanup_enabled INTEGER NOT NULL DEFAULT 1,
+        snapshot_retention_days INTEGER NOT NULL DEFAULT 14,
+        log_auto_trim_enabled INTEGER NOT NULL DEFAULT 1,
+        log_max_size_mb INTEGER NOT NULL DEFAULT 5
     )
     """,
     """
@@ -171,6 +175,10 @@ def env_default_settings() -> dict:
         "auto_reanalyze_interval_minutes": max(5, _env_int("AUTO_REANALYZE_INTERVAL_MINUTES", 30)),
         "auto_reanalyze_max_retries": max(1, _env_int("AUTO_REANALYZE_MAX_RETRIES", 3)),
         "auto_reanalyze_batch_limit": max(1, _env_int("AUTO_REANALYZE_BATCH_LIMIT", 20)),
+        "snapshot_auto_cleanup_enabled": _env_bool("SNAPSHOT_AUTO_CLEANUP_ENABLED", True),
+        "snapshot_retention_days": max(1, _env_int("SNAPSHOT_RETENTION_DAYS", 14)),
+        "log_auto_trim_enabled": _env_bool("LOG_AUTO_TRIM_ENABLED", True),
+        "log_max_size_mb": max(1, _env_int("LOG_MAX_SIZE_MB", 5)),
     }
 
 
@@ -194,6 +202,10 @@ def _migrate_rate_settings(conn) -> None:
         ("auto_reanalyze_interval_minutes", "INTEGER NOT NULL DEFAULT 30"),
         ("auto_reanalyze_max_retries", "INTEGER NOT NULL DEFAULT 3"),
         ("auto_reanalyze_batch_limit", "INTEGER NOT NULL DEFAULT 20"),
+        ("snapshot_auto_cleanup_enabled", "INTEGER NOT NULL DEFAULT 1"),
+        ("snapshot_retention_days", "INTEGER NOT NULL DEFAULT 14"),
+        ("log_auto_trim_enabled", "INTEGER NOT NULL DEFAULT 1"),
+        ("log_max_size_mb", "INTEGER NOT NULL DEFAULT 5"),
     )
     for col_name, col_def in migrations:
         if col_name not in cols:
@@ -302,8 +314,10 @@ def _seed_settings(conn) -> None:
              max_items_per_run,
              price_drop_reeval_enabled, price_drop_min_amount, price_drop_min_percent,
              auto_reanalyze_enabled, auto_reanalyze_interval_minutes,
-             auto_reanalyze_max_retries, auto_reanalyze_batch_limit)
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             auto_reanalyze_max_retries, auto_reanalyze_batch_limit,
+             snapshot_auto_cleanup_enabled, snapshot_retention_days,
+             log_auto_trim_enabled, log_max_size_mb)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (s["rpm"], s["tpm"], s["concurrency"], s["max_images"],
          s["retry_base_delay"], s["daily_limit"], s["queue_timeout_seconds"],
@@ -321,7 +335,11 @@ def _seed_settings(conn) -> None:
          1 if s["auto_reanalyze_enabled"] else 0,
          s["auto_reanalyze_interval_minutes"],
          s["auto_reanalyze_max_retries"],
-         s["auto_reanalyze_batch_limit"]),
+         s["auto_reanalyze_batch_limit"],
+         1 if s["snapshot_auto_cleanup_enabled"] else 0,
+         s["snapshot_retention_days"],
+         1 if s["log_auto_trim_enabled"] else 0,
+         s["log_max_size_mb"]),
     )
 
 
@@ -481,6 +499,10 @@ def get_settings(db_path: str | None = None) -> dict:
         "auto_reanalyze_interval_minutes": int(row["auto_reanalyze_interval_minutes"]) if "auto_reanalyze_interval_minutes" in keys else 30,
         "auto_reanalyze_max_retries": int(row["auto_reanalyze_max_retries"]) if "auto_reanalyze_max_retries" in keys else 3,
         "auto_reanalyze_batch_limit": int(row["auto_reanalyze_batch_limit"]) if "auto_reanalyze_batch_limit" in keys else 20,
+        "snapshot_auto_cleanup_enabled": bool(row["snapshot_auto_cleanup_enabled"]) if "snapshot_auto_cleanup_enabled" in keys else True,
+        "snapshot_retention_days": int(row["snapshot_retention_days"]) if "snapshot_retention_days" in keys else 14,
+        "log_auto_trim_enabled": bool(row["log_auto_trim_enabled"]) if "log_auto_trim_enabled" in keys else True,
+        "log_max_size_mb": int(row["log_max_size_mb"]) if "log_max_size_mb" in keys else 5,
     }
 
 
@@ -492,6 +514,8 @@ def update_settings(data: dict, db_path: str | None = None) -> dict:
         "task_queue_enabled",
         "price_drop_reeval_enabled",
         "auto_reanalyze_enabled",
+        "snapshot_auto_cleanup_enabled",
+        "log_auto_trim_enabled",
     }
     allowed = (
         "rpm", "tpm", "concurrency", "max_images", "retry_base_delay",
@@ -504,6 +528,8 @@ def update_settings(data: dict, db_path: str | None = None) -> dict:
         "price_drop_min_percent",
         "auto_reanalyze_enabled", "auto_reanalyze_interval_minutes",
         "auto_reanalyze_max_retries", "auto_reanalyze_batch_limit",
+        "snapshot_auto_cleanup_enabled", "snapshot_retention_days",
+        "log_auto_trim_enabled", "log_max_size_mb",
     )
     fields = [f for f in allowed if f in data]
     if fields:
